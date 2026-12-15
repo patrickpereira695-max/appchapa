@@ -573,6 +573,162 @@ async function fetchPedidosIndex(): Promise<PedidoIndexItem[]> {
   return inFlight.pedidoIndex;
 }
 
+interface PedidoImportSlim {
+  id: number;
+  chaveUnica: string;
+  cargaId: number;
+  hashConteudo: string;
+  presenteUltimaImportacao: boolean;
+  cliente: string;
+  volumes: number;
+  peso: number;
+  total: number;
+  ano: number;
+  motorista: string;
+  placa: string;
+  mes: string;
+  semana: string;
+  cidade: string;
+  uf: string;
+  faturado: string;
+  data: string;
+  dataEm: string;
+}
+
+async function fetchPedidosForImport(): Promise<PedidoImportSlim[]> {
+  if (isCacheFresh('pedidos') && serverCache.pedidos) {
+    return serverCache.pedidos;
+  }
+  const rows = await fetchAllRows(
+    getSupabase(),
+    'pedidos',
+    'id',
+    true,
+    200000,
+    'id,chave_unica,carga_id,hash_conteudo,presente_ultima_importacao,cliente,volumes,peso,total,ano,motorista,placa,mes,semana,cidade,uf,faturado,data,data_em',
+  );
+  return rows.map((r) => ({
+    id: Number(r['id']),
+    chaveUnica: String(r['chave_unica'] ?? ''),
+    cargaId: Number(r['carga_id'] ?? 0),
+    hashConteudo: String(r['hash_conteudo'] ?? ''),
+    presenteUltimaImportacao: Boolean(r['presente_ultima_importacao']),
+    cliente: String(r['cliente'] ?? ''),
+    volumes: Number(r['volumes'] ?? 0),
+    peso: Number(r['peso'] ?? 0),
+    total: Number(r['total'] ?? 0),
+    ano: Number(r['ano'] ?? 0),
+    motorista: String(r['motorista'] ?? ''),
+    placa: String(r['placa'] ?? ''),
+    mes: String(r['mes'] ?? ''),
+    semana: String(r['semana'] ?? ''),
+    cidade: String(r['cidade'] ?? ''),
+    uf: String(r['uf'] ?? ''),
+    faturado: String(r['faturado'] ?? ''),
+    data: String(r['data'] ?? ''),
+    dataEm: String(r['data_em'] ?? ''),
+  }));
+}
+
+async function runWithConcurrency<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return;
+  let cursor = 0;
+  const count = Math.min(concurrency, items.length);
+  await Promise.all(
+    Array.from({ length: count }, async () => {
+      while (true) {
+        const idx = cursor++;
+        if (idx >= items.length) break;
+        await worker(items[idx]!, idx);
+      }
+    }),
+  );
+}
+
+async function lookupPreviewBatchState(
+  chaveUnicas: string[],
+  chaveCargas: string[],
+  includeTotalAtivos: boolean,
+): Promise<{
+  pedidoHashByKey: Map<string, string>;
+  cargaKeysSet: Set<string>;
+  totalAtivosDb: number | undefined;
+}> {
+  if (
+    isCacheFresh('pedidos') &&
+    serverCache.pedidos &&
+    isCacheFresh('cargas') &&
+    serverCache.cargas
+  ) {
+    const pedidoHashByKey = new Map(serverCache.pedidos.map((p) => [p.chaveUnica, p.hashConteudo]));
+    const cargaKeysSet = new Set(serverCache.cargas.map((c) => c.chaveCarga));
+    const totalAtivosDb = includeTotalAtivos
+      ? serverCache.pedidos.filter((p) => p.presenteUltimaImportacao).length
+      : undefined;
+    return { pedidoHashByKey, cargaKeysSet, totalAtivosDb };
+  }
+
+  const supabase = getSupabase();
+  const pedidoHashByKey = new Map<string, string>();
+  const cargaKeysSet = new Set<string>();
+
+  const uniquePedidoKeys = Array.from(new Set(chaveUnicas.filter(Boolean)));
+  const uniqueCargaKeys = Array.from(new Set(chaveCargas.filter(Boolean)));
+  const keyChunkSize = 120;
+
+  const pedidoChunks: string[][] = [];
+  for (let i = 0; i < uniquePedidoKeys.length; i += keyChunkSize) {
+    pedidoChunks.push(uniquePedidoKeys.slice(i, i + keyChunkSize));
+  }
+  const cargaChunks: string[][] = [];
+  for (let i = 0; i < uniqueCargaKeys.length; i += keyChunkSize) {
+    cargaChunks.push(uniqueCargaKeys.slice(i, i + keyChunkSize));
+  }
+
+  let totalAtivosDb: number | undefined;
+
+  await Promise.all([
+    runWithConcurrency(pedidoChunks, 6, async (chunk) => {
+      const { data, error } = await supabase
+        .from('pedidos')
+        .select('chave_unica,hash_conteudo')
+        .in('chave_unica', chunk);
+      if (error) handleSupabaseError(error, 'preview lookup pedidos');
+      for (const row of data ?? []) {
+        const rec = row as Record<string, unknown>;
+        pedidoHashByKey.set(String(rec['chave_unica'] ?? ''), String(rec['hash_conteudo'] ?? ''));
+      }
+    }),
+    runWithConcurrency(cargaChunks, 6, async (chunk) => {
+      const { data, error } = await supabase
+        .from('cargas')
+        .select('chave_carga')
+        .in('chave_carga', chunk);
+      if (error) handleSupabaseError(error, 'preview lookup cargas');
+      for (const row of data ?? []) {
+        const rec = row as Record<string, unknown>;
+        cargaKeysSet.add(String(rec['chave_carga'] ?? ''));
+      }
+    }),
+    includeTotalAtivos
+      ? (async () => {
+          const { count, error } = await supabase
+            .from('pedidos')
+            .select('id', { count: 'exact', head: true })
+            .eq('presente_ultima_importacao', true);
+          if (error) handleSupabaseError(error, 'count active pedidos');
+          totalAtivosDb = Number(count ?? 0);
+        })()
+      : Promise.resolve(),
+  ]);
+
+  return { pedidoHashByKey, cargaKeysSet, totalAtivosDb };
+}
+
 async function fetchPedidosByCargaId(cargaId: number): Promise<PedidoDoc[]> {
   const supabase = getSupabase();
   const pageSize = 1000;
@@ -1191,14 +1347,14 @@ async function confirmarImportacaoSupabase(params: {
 
   const [existingCargas, existingPedidos, existingLancs] = await Promise.all([
     fetchCargas(),
-    fetchPedidos(),
+    fetchPedidosForImport(),
     fetchLancamentos(),
   ]);
 
   const cargaByKey = new Map<string, CargaDoc>();
   for (const c of existingCargas) cargaByKey.set(c.chaveCarga, { ...c });
 
-  const pedidoByKey = new Map<string, PedidoDoc>();
+  const pedidoByKey = new Map<string, PedidoImportSlim>();
   for (const p of existingPedidos) pedidoByKey.set(p.chaveUnica, { ...p });
 
   const cargasWithActiveLancs = new Set<number>();
@@ -1310,11 +1466,22 @@ async function confirmarImportacaoSupabase(params: {
         id: 0,
         chaveUnica: r.chaveUnica,
         cargaId,
-        importacaoId,
         hashConteudo: r.hashConteudo,
         presenteUltimaImportacao: true,
-        ...r.dados,
-        atualizadoEm: nowIso,
+        cliente: r.dados.cliente,
+        volumes: r.dados.volumes,
+        peso: r.dados.peso,
+        total: r.dados.total,
+        ano: r.dados.ano,
+        motorista: r.dados.motorista,
+        placa: r.dados.placa,
+        mes: r.dados.mes,
+        semana: r.dados.semana,
+        cidade: r.dados.cidade,
+        uf: r.dados.uf,
+        faturado: r.dados.faturado,
+        data: r.dados.data,
+        dataEm: r.dados.dataEm,
       });
     } else if (prev.hashConteudo !== r.hashConteudo || !prev.presenteUltimaImportacao || prev.cargaId !== cargaId) {
       if (prev.hashConteudo !== r.hashConteudo) atualizados++;
@@ -1331,25 +1498,39 @@ async function confirmarImportacaoSupabase(params: {
       );
       pedidoByKey.set(r.chaveUnica, {
         ...prev,
-        ...r.dados,
         cargaId,
-        importacaoId,
         hashConteudo: r.hashConteudo,
         presenteUltimaImportacao: true,
-        atualizadoEm: nowIso,
+        cliente: r.dados.cliente,
+        volumes: r.dados.volumes,
+        peso: r.dados.peso,
+        total: r.dados.total,
+        ano: r.dados.ano,
+        motorista: r.dados.motorista,
+        placa: r.dados.placa,
+        mes: r.dados.mes,
+        semana: r.dados.semana,
+        cidade: r.dados.cidade,
+        uf: r.dados.uf,
+        faturado: r.dados.faturado,
+        data: r.dados.data,
+        dataEm: r.dados.dataEm,
       });
     } else {
       semAlteracao++;
     }
   }
 
-  for (let i = 0; i < pedidosUpsertRows.length; i += 1000) {
-    const chunk = pedidosUpsertRows.slice(i, i + 1000);
+  const pedidosUpsertChunks: Array<Array<Record<string, unknown>>> = [];
+  for (let i = 0; i < pedidosUpsertRows.length; i += 800) {
+    pedidosUpsertChunks.push(pedidosUpsertRows.slice(i, i + 800));
+  }
+  await runWithConcurrency(pedidosUpsertChunks, 4, async (chunk) => {
     const { error } = await supabase
       .from('pedidos')
       .upsert(chunk, { onConflict: 'chave_unica' });
     if (error) handleSupabaseError(error, 'upsert pedidos');
-  }
+  });
 
   // 3. Mark orders absent from this import
   let ausentesNaPlanilha = 0;
@@ -1359,22 +1540,24 @@ async function confirmarImportacaoSupabase(params: {
       if (!currentImportUniqueKeys.has(p.chaveUnica) && p.presenteUltimaImportacao) {
         ausentesNaPlanilha++;
         p.presenteUltimaImportacao = false;
-        p.atualizadoEm = nowIso;
         if (p.id > 0) absentPedidoIds.push(p.id);
       }
     }
+    const absentIdChunks: number[][] = [];
     for (let i = 0; i < absentPedidoIds.length; i += 500) {
-      const idChunk = absentPedidoIds.slice(i, i + 500);
+      absentIdChunks.push(absentPedidoIds.slice(i, i + 500));
+    }
+    await runWithConcurrency(absentIdChunks, 4, async (idChunk) => {
       const { error } = await supabase
         .from('pedidos')
         .update({ presente_ultima_importacao: false, atualizado_em: nowIso })
         .in('id', idChunk);
       if (error) handleSupabaseError(error, 'update absent pedidos');
-    }
+    });
   }
 
   // 4. Recompute aggregates per carga
-  const pedidosByCarga = new Map<number, PedidoDoc[]>();
+  const pedidosByCarga = new Map<number, PedidoImportSlim[]>();
   for (const p of pedidoByKey.values()) {
     const arr = pedidosByCarga.get(p.cargaId) ?? [];
     arr.push(p);
@@ -1479,11 +1662,14 @@ async function confirmarImportacaoSupabase(params: {
     }
   }
 
+  const cargaUpdateChunks: Array<Array<Record<string, unknown>>> = [];
   for (let i = 0; i < cargasToUpdate.length; i += 500) {
-    const chunk = cargasToUpdate.slice(i, i + 500);
+    cargaUpdateChunks.push(cargasToUpdate.slice(i, i + 500));
+  }
+  await runWithConcurrency(cargaUpdateChunks, 4, async (chunk) => {
     const { error } = await supabase.from('cargas').upsert(chunk, { onConflict: 'id' });
     if (error) handleSupabaseError(error, 'update cargas totals');
-  }
+  });
 
   const { data: impUpdatedRow, error: impUpdErr } = await supabase
     .from('importacoes')
@@ -2695,10 +2881,11 @@ export function createApiApp(): express.Express {
     const includeTotalAtivos = Boolean(body['includeTotalAtivos']);
 
     const prepared = prepareRows(rows, offsetLinha);
-    const [existingPedidos, existingCargas] = await Promise.all([fetchPedidos(), fetchCargas()]);
-
-    const pedidoHashByKey = new Map(existingPedidos.map((p) => [p.chaveUnica, p.hashConteudo]));
-    const cargaKeysSet = new Set(existingCargas.map((c) => c.chaveCarga));
+    const { pedidoHashByKey, cargaKeysSet, totalAtivosDb } = await lookupPreviewBatchState(
+      prepared.validRows.map((r) => r.chaveUnica),
+      prepared.validRows.map((r) => r.chaveCarga),
+      includeTotalAtivos,
+    );
 
     let inseridos = 0;
     let atualizados = 0;
@@ -2735,10 +2922,6 @@ export function createApiApp(): express.Express {
       }
     }
 
-    const totalAtivosDb = includeTotalAtivos
-      ? existingPedidos.filter((p) => p.presenteUltimaImportacao).length
-      : undefined;
-
     res.json({
       inseridos,
       atualizados,
@@ -2756,9 +2939,10 @@ export function createApiApp(): express.Express {
     const currentUser = req.appUser!;
     requireWriteRole(currentUser);
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const importacaoId = ++importSessionCounter;
+    const importacaoId = (++importSessionCounter) * 100 + Math.floor(Math.random() * 100);
     const nomeArquivo = String(body['nomeArquivo'] ?? 'planilha.xlsx');
     const totalLinhas = Number(body['totalLinhas'] ?? 0);
+    const totalBatches = Number(body['totalBatches'] ?? 0);
 
     pendingImportSessions.set(importacaoId, {
       userId: currentUser.id,
@@ -2768,17 +2952,45 @@ export function createApiApp(): express.Express {
     });
 
     if (process.env.VERCEL) {
-      const { error } = await getSupabase()
+      const supabase = getSupabase();
+      const { error } = await supabase
         .from('configuracoes')
         .upsert(
           {
             chave: `__tmp_imp_${importacaoId}_meta`,
-            valor: JSON.stringify({ userId: currentUser.id, nomeArquivo, totalLinhas }),
+            valor: JSON.stringify({
+              userId: currentUser.id,
+              nomeArquivo,
+              totalLinhas,
+              totalBatches: Number.isFinite(totalBatches) && totalBatches > 0 ? totalBatches : 0,
+            }),
             atualizado_em: new Date().toISOString(),
           },
           { onConflict: 'chave' },
         );
       if (error) handleSupabaseError(error, 'init temp import session');
+
+      // Limpeza leve de sessões temporárias antigas (>2h), sem ler coluna valor
+      try {
+        const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+        const { data: oldMetaRows } = await supabase
+          .from('configuracoes')
+          .select('chave,atualizado_em')
+          .like('chave', '__tmp_imp_%')
+          .limit(2000);
+        const expiredKeys = (oldMetaRows ?? [])
+          .filter((r) => {
+            const ts = Date.parse(String((r as Record<string, unknown>)['atualizado_em'] ?? ''));
+            return Number.isFinite(ts) && ts < cutoff;
+          })
+          .map((r) => String((r as Record<string, unknown>)['chave'] ?? ''))
+          .filter(Boolean);
+        for (let i = 0; i < expiredKeys.length; i += 25) {
+          await supabase.from('configuracoes').delete().in('chave', expiredKeys.slice(i, i + 25));
+        }
+      } catch {
+        // non-blocking cleanup
+      }
     }
 
     res.json({ importacaoId });
@@ -2847,6 +3059,7 @@ export function createApiApp(): express.Express {
     requireWriteRole(currentUser);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const importacaoId = Number(body['importacaoId']);
+    const bodyTotalBatches = Number(body['totalBatches'] ?? 0);
     if (!Number.isFinite(importacaoId) || importacaoId <= 0) {
       res.status(400).json({ error: 'Sessão de importação inválida.' });
       return;
@@ -2854,6 +3067,9 @@ export function createApiApp(): express.Express {
 
     const session = pendingImportSessions.get(importacaoId);
     const supabase = getSupabase();
+    const metaKey = `__tmp_imp_${importacaoId}_meta`;
+    let batchKeysToCleanup: string[] = [];
+
     try {
       let nomeArquivo = session?.nomeArquivo ?? 'planilha.xlsx';
       let allRows: Partial<PedidoExcelRow>[] = [];
@@ -2868,31 +3084,75 @@ export function createApiApp(): express.Express {
           allRows.push(...(session.batches.get(idx) ?? []));
         }
       } else {
-        const { data: tmpRows, error: tmpErr } = await supabase
+        const { data: metaRow, error: metaErr } = await supabase
           .from('configuracoes')
-          .select('chave,valor')
-          .like('chave', `__tmp_imp_${importacaoId}_%`)
-          .order('chave', { ascending: true });
-        if (tmpErr) handleSupabaseError(tmpErr, 'load temp import batches');
+          .select('valor')
+          .eq('chave', metaKey)
+          .maybeSingle();
+        if (metaErr) handleSupabaseError(metaErr, 'load temp import meta');
 
-        const rowsMap = new Map<string, string>();
-        for (const r of tmpRows ?? []) {
-          const rec = r as Record<string, unknown>;
-          rowsMap.set(String(rec['chave'] ?? ''), String(rec['valor'] ?? ''));
-        }
-        const metaRaw = rowsMap.get(`__tmp_imp_${importacaoId}_meta`);
-        if (metaRaw) {
-          const meta = JSON.parse(metaRaw) as { userId?: number; nomeArquivo?: string };
+        if (metaRow) {
+          const meta = JSON.parse(String((metaRow as Record<string, unknown>)['valor'] ?? '{}')) as {
+            userId?: number;
+            nomeArquivo?: string;
+            totalBatches?: number;
+          };
           if (meta.userId !== currentUser.id) {
             res.status(403).json({ error: 'Sessão de importação pertence a outro usuário.' });
             return;
           }
           if (meta.nomeArquivo) nomeArquivo = meta.nomeArquivo;
-          for (const [k, v] of rowsMap.entries()) {
-            if (k.startsWith(`__tmp_imp_${importacaoId}_b_`)) {
-              const parsedBatch = JSON.parse(v) as Partial<PedidoExcelRow>[];
-              allRows.push(...parsedBatch);
+
+          const resolvedTotalBatches =
+            Number.isFinite(bodyTotalBatches) && bodyTotalBatches > 0
+              ? bodyTotalBatches
+              : Number(meta.totalBatches ?? 0);
+
+          let batchKeys: string[] = [];
+          if (Number.isFinite(resolvedTotalBatches) && resolvedTotalBatches > 0) {
+            batchKeys = Array.from(
+              { length: resolvedTotalBatches },
+              (_, i) => `__tmp_imp_${importacaoId}_b_${String(i).padStart(5, '0')}`,
+            );
+          } else {
+            const { data: keyRows, error: keyErr } = await supabase
+              .from('configuracoes')
+              .select('chave')
+              .like('chave', `__tmp_imp_${importacaoId}_b_%`)
+              .order('chave', { ascending: true });
+            if (keyErr) handleSupabaseError(keyErr, 'list temp import batches');
+            batchKeys = (keyRows ?? [])
+              .map((r) => String((r as Record<string, unknown>)['chave'] ?? ''))
+              .filter(Boolean);
+          }
+
+          batchKeysToCleanup = batchKeys;
+
+          // Busca lotes em pequenos grupos por PRIMARY KEY (4 chaves por query, 4 em paralelo)
+          const keyGroups: string[][] = [];
+          for (let i = 0; i < batchKeys.length; i += 4) {
+            keyGroups.push(batchKeys.slice(i, i + 4));
+          }
+
+          const batchPayloads = new Map<string, string>();
+          await runWithConcurrency(keyGroups, 4, async (group) => {
+            const { data: rowsData, error: batchReadErr } = await supabase
+              .from('configuracoes')
+              .select('chave,valor')
+              .in('chave', group);
+            if (batchReadErr) handleSupabaseError(batchReadErr, 'load temp import batches');
+            for (const r of rowsData ?? []) {
+              const rec = r as Record<string, unknown>;
+              batchPayloads.set(String(rec['chave'] ?? ''), String(rec['valor'] ?? ''));
             }
+          });
+
+          for (const k of batchKeys) {
+            const raw = batchPayloads.get(k);
+            if (!raw) continue;
+            batchPayloads.delete(k);
+            const parsedBatch = JSON.parse(raw) as Partial<PedidoExcelRow>[];
+            allRows.push(...parsedBatch);
           }
         } else if (session && session.userId === currentUser.id) {
           const sortedIndices = Array.from(session.batches.keys()).sort((a, b) => a - b);
@@ -2915,10 +3175,14 @@ export function createApiApp(): express.Express {
     } finally {
       pendingImportSessions.delete(importacaoId);
       if (process.env.VERCEL) {
-        await supabase
-          .from('configuracoes')
-          .delete()
-          .like('chave', `__tmp_imp_${importacaoId}_%`);
+        const allDeleteKeys = [metaKey, ...batchKeysToCleanup];
+        const deleteChunks: string[][] = [];
+        for (let i = 0; i < allDeleteKeys.length; i += 20) {
+          deleteChunks.push(allDeleteKeys.slice(i, i + 20));
+        }
+        await runWithConcurrency(deleteChunks, 4, async (chunk) => {
+          await supabase.from('configuracoes').delete().in('chave', chunk);
+        });
       }
     }
   });

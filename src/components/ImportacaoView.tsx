@@ -22,7 +22,27 @@ interface ImportacaoViewProps {
   onNavigateCargas: () => void;
 }
 
-const IMPORT_CHUNK_SIZE = 800;
+const IMPORT_CHUNK_SIZE = 1200;
+const IMPORT_CONCURRENCY = 4;
+
+async function runPool(
+  total: number,
+  concurrency: number,
+  worker: (index: number) => Promise<void>,
+): Promise<void> {
+  if (total <= 0) return;
+  let next = 0;
+  const count = Math.min(concurrency, total);
+  await Promise.all(
+    Array.from({ length: count }, async () => {
+      while (true) {
+        const idx = next++;
+        if (idx >= total) break;
+        await worker(idx);
+      }
+    }),
+  );
+}
 
 export function ImportacaoView({ onImportSuccess, onNavigateCargas }: ImportacaoViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -61,6 +81,54 @@ export function ImportacaoView({ onImportSuccess, onNavigateCargas }: Importacao
 
       const totalRows = result.rows.length;
       const totalBatches = Math.max(1, Math.ceil(totalRows / IMPORT_CHUNK_SIZE));
+      let completedBatches = 0;
+      let processedRows = 0;
+
+      type BatchPreviewPayload = {
+        error?: string;
+        inseridos?: number;
+        atualizados?: number;
+        semAlteracao?: number;
+        inconsistencias?: number;
+        detalhesInconsistencias?: Array<{ linha: number; motivo: string; chave?: string }>;
+        amostra?: ImportPreviewItem[];
+        novasCargasKeys?: string[];
+        existingCargasKeys?: string[];
+        totalAtivosDb?: number;
+      };
+
+      const batchResults = new Array<BatchPreviewPayload>(totalBatches);
+
+      setProgressPct(15);
+      setProgressText(`Conciliando 0/${totalBatches} lotes (${formatNumber(totalRows)} linhas)...`);
+
+      await runPool(totalBatches, IMPORT_CONCURRENCY, async (b) => {
+        const start = b * IMPORT_CHUNK_SIZE;
+        const slice = result.rows.slice(start, start + IMPORT_CHUNK_SIZE);
+
+        const res = await authFetch('/api/importacoes/preview-lote', {
+          method: 'POST',
+          body: JSON.stringify({
+            rows: slice,
+            offsetLinha: start + 2,
+            includeTotalAtivos: b === 0,
+          }),
+        });
+        const data = await readJsonSafe<BatchPreviewPayload>(res);
+        if (!res.ok) {
+          throw new Error(data.error || 'Erro ao conciliar prévia da planilha.');
+        }
+
+        batchResults[b] = data;
+        completedBatches++;
+        processedRows = Math.min(totalRows, processedRows + slice.length);
+        const pct = 15 + Math.round((completedBatches / totalBatches) * 80);
+        setProgressPct(pct);
+        setProgressText(
+          `Conciliando lote ${completedBatches}/${totalBatches} (${formatNumber(processedRows)}/${formatNumber(totalRows)} linhas)...`,
+        );
+      });
+
       let inseridos = 0;
       let atualizados = 0;
       let semAlteracao = 0;
@@ -72,38 +140,8 @@ export function ImportacaoView({ onImportSuccess, onNavigateCargas }: Importacao
       const existingCargasSet = new Set<string>();
 
       for (let b = 0; b < totalBatches; b++) {
-        const start = b * IMPORT_CHUNK_SIZE;
-        const slice = result.rows.slice(start, start + IMPORT_CHUNK_SIZE);
-        const pct = 20 + Math.round(((b + 1) / totalBatches) * 75);
-        setProgressPct(pct);
-        setProgressText(
-          `Conciliando lote ${b + 1}/${totalBatches} (${formatNumber(start + slice.length)}/${formatNumber(totalRows)} linhas)...`,
-        );
-
-        const res = await authFetch('/api/importacoes/preview-lote', {
-          method: 'POST',
-          body: JSON.stringify({
-            rows: slice,
-            offsetLinha: start + 2,
-            includeTotalAtivos: b === 0,
-          }),
-        });
-        const data = await readJsonSafe<{
-          error?: string;
-          inseridos?: number;
-          atualizados?: number;
-          semAlteracao?: number;
-          inconsistencias?: number;
-          detalhesInconsistencias?: Array<{ linha: number; motivo: string; chave?: string }>;
-          amostra?: ImportPreviewItem[];
-          novasCargasKeys?: string[];
-          existingCargasKeys?: string[];
-          totalAtivosDb?: number;
-        }>(res);
-        if (!res.ok) {
-          throw new Error(data.error || 'Erro ao conciliar prévia da planilha.');
-        }
-
+        const data = batchResults[b];
+        if (!data) continue;
         inseridos += Number(data.inseridos ?? 0);
         atualizados += Number(data.atualizados ?? 0);
         semAlteracao += Number(data.semAlteracao ?? 0);
@@ -161,11 +199,15 @@ export function ImportacaoView({ onImportSuccess, onNavigateCargas }: Importacao
     setProgressText('Iniciando sessão de importação no servidor...');
 
     try {
+      const totalRows = parsed.rows.length;
+      const totalBatches = Math.max(1, Math.ceil(totalRows / IMPORT_CHUNK_SIZE));
+
       const initRes = await authFetch('/api/importacoes/iniciar', {
         method: 'POST',
         body: JSON.stringify({
           nomeArquivo: parsed.nomeArquivo,
-          totalLinhas: parsed.rows.length,
+          totalLinhas: totalRows,
+          totalBatches,
         }),
       });
       const initData = await readJsonSafe<{ error?: string; importacaoId?: number }>(initRes);
@@ -174,14 +216,13 @@ export function ImportacaoView({ onImportSuccess, onNavigateCargas }: Importacao
       }
 
       const importacaoId = initData.importacaoId;
-      const totalRows = parsed.rows.length;
-      const totalBatches = Math.max(1, Math.ceil(totalRows / IMPORT_CHUNK_SIZE));
+      let sentBatches = 0;
 
-      for (let b = 0; b < totalBatches; b++) {
+      setProgressText(`Enviando lotes ao servidor (0/${totalBatches})...`);
+
+      await runPool(totalBatches, IMPORT_CONCURRENCY, async (b) => {
         const start = b * IMPORT_CHUNK_SIZE;
         const slice = parsed.rows.slice(start, start + IMPORT_CHUNK_SIZE);
-        setProgressPct(15 + Math.round(((b + 1) / totalBatches) * 55));
-        setProgressText(`Enviando lote ${b + 1}/${totalBatches} ao servidor...`);
 
         const batchRes = await authFetch('/api/importacoes/lote', {
           method: 'POST',
@@ -195,7 +236,11 @@ export function ImportacaoView({ onImportSuccess, onNavigateCargas }: Importacao
         if (!batchRes.ok) {
           throw new Error(batchData.error || `Falha ao enviar lote ${b + 1}.`);
         }
-      }
+
+        sentBatches++;
+        setProgressPct(15 + Math.round((sentBatches / totalBatches) * 55));
+        setProgressText(`Enviando lotes ao servidor (${sentBatches}/${totalBatches})...`);
+      });
 
       setProgressPct(80);
       setProgressText('Conciliando cargas e gravando pedidos no Supabase...');
@@ -204,6 +249,7 @@ export function ImportacaoView({ onImportSuccess, onNavigateCargas }: Importacao
         method: 'POST',
         body: JSON.stringify({
           importacaoId,
+          totalBatches,
           marcarAusentes,
         }),
       });
