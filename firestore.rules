@@ -1,0 +1,515 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrapAdminEmail() {
+      return isVerified() && request.auth.token.email == 'analistapatrick38@gmail.com';
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function userExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isActiveUser() {
+      return isBootstrapAdminEmail() || (isVerified() && userExists() && userDoc().ativo == true);
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        isBootstrapAdminEmail() ||
+        (userExists() && userDoc().ativo == true && userDoc().permissao == 'ADMIN')
+      );
+    }
+
+    function hasWriteRole() {
+      return isBootstrapAdminEmail() || (isActiveUser() && userDoc().permissao in ['ADMIN', 'GESTOR', 'OPERADOR']);
+    }
+
+    function isOptStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isReqStr(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['id', 'uid', 'email', 'nome', 'permissao', 'ativo', 'ultimoAcesso', 'criadoEm'])
+        && data.keys().hasOnly(['id', 'uid', 'email', 'nome', 'permissao', 'ativo', 'ultimoAcesso', 'criadoEm'])
+        && data.id is int && data.id > 0
+        && isValidId(data.uid)
+        && isOptStr(data.email, 200)
+        && isReqStr(data.nome, 160)
+        && data.permissao in ['ADMIN', 'GESTOR', 'OPERADOR', 'VISUALIZADOR']
+        && data.ativo is bool
+        && data.ultimoAcesso is timestamp
+        && data.criadoEm is timestamp;
+    }
+
+    function isValidCarga(data) {
+      return data.keys().hasAll([
+          'id', 'chaveCarga', 'codigoCarga', 'ano', 'mes', 'semana', 'motorista', 'placa',
+          'dataReferencia', 'cidadePrincipal', 'ufPrincipal', 'qtdPedidos', 'qtdClientes',
+          'totalVolumes', 'pesoTotal', 'valorTotal', 'conferenciaPendente',
+          'ausenteUltimaImportacao', 'observacoes', 'ownerUid', 'criadoEm', 'atualizadoEm'
+        ])
+        && data.keys().hasOnly([
+          'id', 'chaveCarga', 'codigoCarga', 'ano', 'mes', 'semana', 'motorista', 'placa',
+          'dataReferencia', 'cidadePrincipal', 'ufPrincipal', 'qtdPedidos', 'qtdClientes',
+          'totalVolumes', 'pesoTotal', 'valorTotal', 'conferenciaPendente',
+          'ausenteUltimaImportacao', 'observacoes', 'ownerUid', 'criadoEm', 'atualizadoEm'
+        ])
+        && data.id is int && data.id > 0
+        && isReqStr(data.chaveCarga, 200)
+        && isReqStr(data.codigoCarga, 120)
+        && data.ano is int && data.ano >= 0 && data.ano <= 2100
+        && isOptStr(data.mes, 40)
+        && isOptStr(data.semana, 40)
+        && isOptStr(data.motorista, 160)
+        && isOptStr(data.placa, 40)
+        && isOptStr(data.dataReferencia, 40)
+        && isOptStr(data.cidadePrincipal, 120)
+        && isOptStr(data.ufPrincipal, 10)
+        && data.qtdPedidos is int && data.qtdPedidos >= 0
+        && data.qtdClientes is int && data.qtdClientes >= 0
+        && (data.totalVolumes is int || data.totalVolumes is float)
+        && (data.pesoTotal is int || data.pesoTotal is float)
+        && (data.valorTotal is int || data.valorTotal is float)
+        && data.conferenciaPendente is bool
+        && data.ausenteUltimaImportacao is bool
+        && isOptStr(data.observacoes, 2000)
+        && isValidId(data.ownerUid)
+        && data.criadoEm is timestamp
+        && data.atualizadoEm is timestamp;
+    }
+
+    function isValidPedido(data) {
+      return data.keys().hasAll([
+          'id', 'chaveUnica', 'cargaId', 'importacaoId', 'hashConteudo', 'presenteUltimaImportacao',
+          'mes', 'semana', 'motorista', 'placa', 'sequencia', 'tipoOrdem', 'nroOrdem', 'cliente',
+          'razaoSocial', 'volumes', 'praca', 'total', 'rota', 'endereco', 'cidade', 'uf', 'tipo1',
+          'tipo2', 'entregas', 'roteiro', 'roteiro2', 'populacao', 'carga', 'cidadesUf', 'agendado',
+          'ano', 'peso', 'dados', 'entregue', 'data', 'hora', 'faturado', 'dataEm', 'horaEm', 'dig',
+          'ent', 'ownerUid', 'atualizadoEm'
+        ])
+        && data.keys().hasOnly([
+          'id', 'chaveUnica', 'cargaId', 'importacaoId', 'hashConteudo', 'presenteUltimaImportacao',
+          'mes', 'semana', 'motorista', 'placa', 'sequencia', 'tipoOrdem', 'nroOrdem', 'cliente',
+          'razaoSocial', 'volumes', 'praca', 'total', 'rota', 'endereco', 'cidade', 'uf', 'tipo1',
+          'tipo2', 'entregas', 'roteiro', 'roteiro2', 'populacao', 'carga', 'cidadesUf', 'agendado',
+          'ano', 'peso', 'dados', 'entregue', 'data', 'hora', 'faturado', 'dataEm', 'horaEm', 'dig',
+          'ent', 'ownerUid', 'atualizadoEm'
+        ])
+        && data.id is int && data.id > 0
+        && isReqStr(data.chaveUnica, 250)
+        && data.cargaId is int && data.cargaId > 0
+        && data.importacaoId is int && data.importacaoId >= 0
+        && isOptStr(data.hashConteudo, 128)
+        && data.presenteUltimaImportacao is bool
+        && data.mes is string
+        && data.semana is string
+        && data.motorista is string
+        && data.placa is string
+        && data.sequencia is string
+        && data.tipoOrdem is string
+        && isOptStr(data.nroOrdem, 80)
+        && isOptStr(data.cliente, 160)
+        && isOptStr(data.razaoSocial, 240)
+        && (data.volumes is int || data.volumes is float)
+        && data.praca is string
+        && (data.total is int || data.total is float)
+        && data.rota is string
+        && isOptStr(data.endereco, 300)
+        && isOptStr(data.cidade, 120)
+        && isOptStr(data.uf, 10)
+        && data.tipo1 is string
+        && data.tipo2 is string
+        && (data.entregas is int || data.entregas is float)
+        && data.roteiro is string
+        && data.roteiro2 is string
+        && data.populacao is string
+        && isOptStr(data.carga, 120)
+        && data.cidadesUf is string
+        && data.agendado is string
+        && data.ano is int && data.ano >= 0 && data.ano <= 2100
+        && (data.peso is int || data.peso is float)
+        && isOptStr(data.dados, 300)
+        && data.entregue is string
+        && data.data is string
+        && data.hora is string
+        && data.faturado is string
+        && data.dataEm is string
+        && data.horaEm is string
+        && data.dig is string
+        && data.ent is string
+        && isValidId(data.ownerUid)
+        && data.atualizadoEm is timestamp;
+    }
+
+    function isValidPedidoBloco(data) {
+      return data.keys().hasAll([
+          'id', 'ordem', 'codec', 'hashConteudo', 'qtdPedidos', 'includesLegacyPedidos',
+          'payload', 'ownerUid', 'atualizadoEm'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ordem', 'codec', 'hashConteudo', 'qtdPedidos', 'includesLegacyPedidos',
+          'payload', 'ownerUid', 'atualizadoEm'
+        ])
+        && isReqStr(data.id, 64)
+        && data.ordem is int && data.ordem >= 0 && data.ordem <= 10000
+        && data.codec in ['gzip-tuple-v1', 'json-tuple-v1']
+        && isReqStr(data.hashConteudo, 128)
+        && data.qtdPedidos is int && data.qtdPedidos >= 0 && data.qtdPedidos <= 5000
+        && data.includesLegacyPedidos is bool
+        && isReqStr(data.payload, 900000)
+        && isValidId(data.ownerUid)
+        && data.atualizadoEm is timestamp;
+    }
+
+    function isValidChapa(data) {
+      return data.keys().hasAll([
+          'id', 'nome', 'apelido', 'telefone', 'documento', 'cidade', 'valorPadrao',
+          'observacao', 'ativo', 'ownerUid', 'criadoEm', 'atualizadoEm'
+        ])
+        && data.keys().hasOnly([
+          'id', 'nome', 'apelido', 'telefone', 'documento', 'cidade', 'valorPadrao',
+          'observacao', 'ativo', 'ownerUid', 'criadoEm', 'atualizadoEm'
+        ])
+        && data.id is int && data.id > 0
+        && isReqStr(data.nome, 160)
+        && isOptStr(data.apelido, 100)
+        && isOptStr(data.telefone, 60)
+        && isOptStr(data.documento, 60)
+        && isOptStr(data.cidade, 120)
+        && (data.valorPadrao is int || data.valorPadrao is float) && data.valorPadrao >= 0
+        && isOptStr(data.observacao, 1000)
+        && data.ativo is bool
+        && isValidId(data.ownerUid)
+        && data.criadoEm is timestamp
+        && data.atualizadoEm is timestamp;
+    }
+
+    function isValidLancamento(data) {
+      return data.keys().hasAll([
+          'id', 'cargaId', 'chapaId', 'tipoChapa', 'nomeChapa', 'quantidade', 'valorIndividual',
+          'valorTotal', 'dataServico', 'observacao', 'responsavel', 'usuarioId',
+          'excluido', 'ownerUid', 'criadoEm', 'atualizadoEm'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cargaId', 'chapaId', 'tipoChapa', 'nomeChapa', 'quantidade', 'valorIndividual',
+          'valorTotal', 'dataServico', 'observacao', 'responsavel', 'usuarioId',
+          'excluido', 'ownerUid', 'criadoEm', 'atualizadoEm'
+        ])
+        && data.id is int && data.id > 0
+        && data.cargaId is int && data.cargaId > 0
+        && (data.chapaId == null || (data.chapaId is int && data.chapaId > 0))
+        && data.tipoChapa in ['CADASTRADO', 'EVENTUAL']
+        && isReqStr(data.nomeChapa, 160)
+        && data.quantidade is int && data.quantidade >= 1 && data.quantidade <= 1000
+        && (data.valorIndividual is int || data.valorIndividual is float) && data.valorIndividual >= 0
+        && (data.valorTotal is int || data.valorTotal is float) && data.valorTotal >= 0
+        && isOptStr(data.dataServico, 20)
+        && isOptStr(data.observacao, 1000)
+        && isReqStr(data.responsavel, 160)
+        && data.usuarioId is int && data.usuarioId > 0
+        && data.excluido is bool
+        && isValidId(data.ownerUid)
+        && data.criadoEm is timestamp
+        && data.atualizadoEm is timestamp;
+    }
+
+    function isValidImportacao(data) {
+      return data.keys().hasAll([
+          'id', 'nomeArquivo', 'usuarioId', 'usuarioNome', 'usuarioEmail', 'totalLinhas',
+          'inseridos', 'atualizados', 'semAlteracao', 'ausentesNaPlanilha', 'cargasCriadas',
+          'cargasAtualizadas', 'inconsistencias', 'detalhesInconsistencias', 'status',
+          'ownerUid', 'criadoEm'
+        ])
+        && data.keys().hasOnly([
+          'id', 'nomeArquivo', 'usuarioId', 'usuarioNome', 'usuarioEmail', 'totalLinhas',
+          'inseridos', 'atualizados', 'semAlteracao', 'ausentesNaPlanilha', 'cargasCriadas',
+          'cargasAtualizadas', 'inconsistencias', 'detalhesInconsistencias', 'status',
+          'ownerUid', 'criadoEm'
+        ])
+        && data.id is int && data.id > 0
+        && isReqStr(data.nomeArquivo, 240)
+        && data.usuarioId is int && data.usuarioId > 0
+        && isOptStr(data.usuarioNome, 160)
+        && isOptStr(data.usuarioEmail, 200)
+        && data.totalLinhas is int && data.totalLinhas >= 0
+        && data.inseridos is int && data.inseridos >= 0
+        && data.atualizados is int && data.atualizados >= 0
+        && data.semAlteracao is int && data.semAlteracao >= 0
+        && data.ausentesNaPlanilha is int && data.ausentesNaPlanilha >= 0
+        && data.cargasCriadas is int && data.cargasCriadas >= 0
+        && data.cargasAtualizadas is int && data.cargasAtualizadas >= 0
+        && data.inconsistencias is int && data.inconsistencias >= 0
+        && data.detalhesInconsistencias is list && data.detalhesInconsistencias.size() <= 50
+        && (data.detalhesInconsistencias.size() == 0 || data.detalhesInconsistencias[0] is map)
+        && isReqStr(data.status, 40)
+        && isValidId(data.ownerUid)
+        && data.criadoEm is timestamp;
+    }
+
+    function isValidHistorico(data) {
+      return data.keys().hasAll([
+          'id', 'entidade', 'entidadeId', 'acao', 'descricao', 'dadosAnteriores', 'dadosNovos',
+          'usuarioId', 'usuarioEmail', 'usuarioNome', 'ownerUid', 'criadoEm'
+        ])
+        && data.keys().hasOnly([
+          'id', 'entidade', 'entidadeId', 'acao', 'descricao', 'dadosAnteriores', 'dadosNovos',
+          'usuarioId', 'usuarioEmail', 'usuarioNome', 'ownerUid', 'criadoEm'
+        ])
+        && data.id is int && data.id > 0
+        && isReqStr(data.entidade, 60)
+        && (data.entidadeId == null || data.entidadeId is int)
+        && isReqStr(data.acao, 60)
+        && isReqStr(data.descricao, 1000)
+        && (data.dadosAnteriores == null || data.dadosAnteriores is map)
+        && (data.dadosNovos == null || data.dadosNovos is map)
+        && data.usuarioId is int && data.usuarioId > 0
+        && isOptStr(data.usuarioEmail, 200)
+        && isOptStr(data.usuarioNome, 160)
+        && isValidId(data.ownerUid)
+        && data.criadoEm is timestamp;
+    }
+
+    function isValidConfiguracao(data) {
+      return data.keys().hasAll(['chave', 'valor', 'ownerUid', 'atualizadoEm'])
+        && data.keys().hasOnly(['chave', 'valor', 'ownerUid', 'atualizadoEm'])
+        && data.chave in ['nomeEmpresa', 'valorPadraoChapa', 'alertaPercentualMaximo']
+        && ((data.valor is string && data.valor.size() <= 200) || data.valor is int || data.valor is float)
+        && isValidId(data.ownerUid)
+        && data.atualizadoEm is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerified() && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isOwner(userId)
+        && isValidUser(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().criadoEm == request.time
+        && incoming().ultimoAcesso == request.time
+        && incoming().ativo == true
+        && (
+          incoming().permissao == 'OPERADOR' ||
+          (isBootstrapAdminEmail() && incoming().permissao == 'ADMIN')
+        );
+      allow update: if isValidId(userId)
+        && isVerified()
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().id == existing().id
+        && incoming().criadoEm == existing().criadoEm
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['permissao', 'ativo', 'nome', 'ultimoAcesso'])) ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['ultimoAcesso', 'nome', 'email']) && incoming().ultimoAcesso == request.time)
+        );
+      allow delete: if false;
+    }
+
+    match /cargas/{cargaId} {
+      allow get: if isValidId(cargaId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(cargaId)
+        && hasWriteRole()
+        && isValidCarga(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().criadoEm == request.time
+        && incoming().atualizadoEm == request.time;
+      allow update: if isValidId(cargaId)
+        && hasWriteRole()
+        && isValidCarga(incoming())
+        && incoming().id == existing().id
+        && incoming().chaveCarga == existing().chaveCarga
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().criadoEm == existing().criadoEm
+        && incoming().atualizadoEm == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['conferenciaPendente', 'observacoes', 'atualizadoEm']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'ano', 'mes', 'semana', 'motorista', 'placa', 'dataReferencia', 'cidadePrincipal',
+            'ufPrincipal', 'qtdPedidos', 'qtdClientes', 'totalVolumes', 'pesoTotal', 'valorTotal',
+            'conferenciaPendente', 'ausenteUltimaImportacao', 'atualizadoEm'
+          ])
+        );
+      allow delete: if isValidId(cargaId) && isAdmin();
+    }
+
+    match /pedidos/{pedidoId} {
+      allow get: if isValidId(pedidoId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(pedidoId)
+        && hasWriteRole()
+        && isValidPedido(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().atualizadoEm == request.time;
+      allow update: if isValidId(pedidoId)
+        && hasWriteRole()
+        && isValidPedido(incoming())
+        && incoming().id == existing().id
+        && incoming().chaveUnica == existing().chaveUnica
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().atualizadoEm == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['presenteUltimaImportacao', 'atualizadoEm']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'cargaId', 'importacaoId', 'hashConteudo', 'presenteUltimaImportacao',
+            'mes', 'semana', 'motorista', 'placa', 'sequencia', 'tipoOrdem', 'nroOrdem', 'cliente',
+            'razaoSocial', 'volumes', 'praca', 'total', 'rota', 'endereco', 'cidade', 'uf', 'tipo1',
+            'tipo2', 'entregas', 'roteiro', 'roteiro2', 'populacao', 'carga', 'cidadesUf', 'agendado',
+            'ano', 'peso', 'dados', 'entregue', 'data', 'hora', 'faturado', 'dataEm', 'horaEm',
+            'dig', 'ent', 'atualizadoEm'
+          ])
+        );
+      allow delete: if isValidId(pedidoId) && isAdmin();
+    }
+
+    match /pedidos_blocos/{blocoId} {
+      allow get: if isValidId(blocoId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(blocoId)
+        && hasWriteRole()
+        && isValidPedidoBloco(incoming())
+        && incoming().id == blocoId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().atualizadoEm == request.time;
+      allow update: if isValidId(blocoId)
+        && hasWriteRole()
+        && isValidPedidoBloco(incoming())
+        && incoming().id == existing().id
+        && incoming().ordem == existing().ordem
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().atualizadoEm == request.time;
+      allow delete: if isValidId(blocoId) && isAdmin();
+    }
+
+    match /chapas/{chapaId} {
+      allow get: if isValidId(chapaId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(chapaId)
+        && hasWriteRole()
+        && isValidChapa(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().criadoEm == request.time
+        && incoming().atualizadoEm == request.time;
+      allow update: if isValidId(chapaId)
+        && hasWriteRole()
+        && isValidChapa(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().criadoEm == existing().criadoEm
+        && incoming().atualizadoEm == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'apelido', 'telefone', 'documento', 'cidade', 'valorPadrao', 'observacao', 'ativo', 'atualizadoEm']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['ativo', 'atualizadoEm'])
+        );
+      allow delete: if isValidId(chapaId) && isAdmin();
+    }
+
+    match /lancamentos_chapas/{lancamentoId} {
+      allow get: if isValidId(lancamentoId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(lancamentoId)
+        && hasWriteRole()
+        && isValidLancamento(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().excluido == false
+        && incoming().criadoEm == request.time
+        && incoming().atualizadoEm == request.time;
+      allow update: if isValidId(lancamentoId)
+        && hasWriteRole()
+        && isValidLancamento(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().criadoEm == existing().criadoEm
+        && incoming().atualizadoEm == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'cargaId', 'chapaId', 'tipoChapa', 'nomeChapa', 'quantidade', 'valorIndividual',
+            'valorTotal', 'dataServico', 'observacao', 'responsavel', 'atualizadoEm'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['excluido', 'atualizadoEm'])
+        );
+      allow delete: if isValidId(lancamentoId) && isAdmin();
+    }
+
+    match /importacoes/{importacaoId} {
+      allow get: if isValidId(importacaoId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(importacaoId)
+        && hasWriteRole()
+        && isValidImportacao(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().criadoEm == request.time;
+      allow update, delete: if false;
+    }
+
+    match /historico_alteracoes/{historicoId} {
+      allow get: if isValidId(historicoId) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(historicoId)
+        && hasWriteRole()
+        && isValidHistorico(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().criadoEm == request.time;
+      allow update, delete: if false;
+    }
+
+    match /configuracoes/{chave} {
+      allow get: if isValidId(chave) && isActiveUser();
+      allow list: if isActiveUser();
+      allow create: if isValidId(chave)
+        && hasWriteRole()
+        && isValidConfiguracao(incoming())
+        && incoming().chave == chave
+        && incoming().ownerUid == request.auth.uid
+        && incoming().atualizadoEm == request.time;
+      allow update: if isValidId(chave)
+        && hasWriteRole()
+        && isValidConfiguracao(incoming())
+        && incoming().chave == existing().chave
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().atualizadoEm == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['valor', 'atualizadoEm']);
+      allow delete: if false;
+    }
+  }
+}

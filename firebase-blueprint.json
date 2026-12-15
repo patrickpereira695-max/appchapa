@@ -1,0 +1,288 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated ERP operator profile and role.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer", "description": "Numeric surrogate identifier for UI compatibility." },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "nome": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "permissao": { "type": "string", "enum": ["ADMIN", "GESTOR", "OPERADOR", "VISUALIZADOR"], "maxLength": 20 },
+        "ativo": { "type": "boolean" },
+        "ultimoAcesso": { "type": "string", "format": "date-time" },
+        "criadoEm": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "email", "nome", "permissao", "ativo", "ultimoAcesso", "criadoEm"]
+    },
+    "Carga": {
+      "title": "Carga",
+      "description": "Consolidated cargo load derived from imported spreadsheet orders.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "chaveCarga": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "codigoCarga": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ano": { "type": "integer" },
+        "mes": { "type": "string", "maxLength": 40 },
+        "semana": { "type": "string", "maxLength": 40 },
+        "motorista": { "type": "string", "maxLength": 160 },
+        "placa": { "type": "string", "maxLength": 40 },
+        "dataReferencia": { "type": "string", "maxLength": 40 },
+        "cidadePrincipal": { "type": "string", "maxLength": 120 },
+        "ufPrincipal": { "type": "string", "maxLength": 10 },
+        "qtdPedidos": { "type": "integer" },
+        "qtdClientes": { "type": "integer" },
+        "totalVolumes": { "type": "number" },
+        "pesoTotal": { "type": "number" },
+        "valorTotal": { "type": "number" },
+        "conferenciaPendente": { "type": "boolean" },
+        "ausenteUltimaImportacao": { "type": "boolean" },
+        "observacoes": { "type": "string", "maxLength": 2000 },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "criadoEm": { "type": "string", "format": "date-time" },
+        "atualizadoEm": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "chaveCarga", "codigoCarga", "ano", "mes", "semana", "motorista", "placa",
+        "dataReferencia", "cidadePrincipal", "ufPrincipal", "qtdPedidos", "qtdClientes",
+        "totalVolumes", "pesoTotal", "valorTotal", "conferenciaPendente",
+        "ausenteUltimaImportacao", "observacoes", "ownerUid", "criadoEm", "atualizadoEm"
+      ]
+    },
+    "Pedido": {
+      "title": "Pedido",
+      "description": "Individual delivery order imported from Excel linked to a load.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "chaveUnica": { "type": "string", "minLength": 1, "maxLength": 250 },
+        "cargaId": { "type": "integer" },
+        "importacaoId": { "type": "integer" },
+        "hashConteudo": { "type": "string", "maxLength": 128 },
+        "presenteUltimaImportacao": { "type": "boolean" },
+        "mes": { "type": "string", "maxLength": 40 },
+        "semana": { "type": "string", "maxLength": 40 },
+        "motorista": { "type": "string", "maxLength": 160 },
+        "placa": { "type": "string", "maxLength": 40 },
+        "sequencia": { "type": "string", "maxLength": 40 },
+        "tipoOrdem": { "type": "string", "maxLength": 40 },
+        "nroOrdem": { "type": "string", "maxLength": 80 },
+        "cliente": { "type": "string", "maxLength": 160 },
+        "razaoSocial": { "type": "string", "maxLength": 240 },
+        "volumes": { "type": "number" },
+        "praca": { "type": "string", "maxLength": 120 },
+        "total": { "type": "number" },
+        "rota": { "type": "string", "maxLength": 120 },
+        "endereco": { "type": "string", "maxLength": 300 },
+        "cidade": { "type": "string", "maxLength": 120 },
+        "uf": { "type": "string", "maxLength": 10 },
+        "tipo1": { "type": "string", "maxLength": 60 },
+        "tipo2": { "type": "string", "maxLength": 60 },
+        "entregas": { "type": "number" },
+        "roteiro": { "type": "string", "maxLength": 120 },
+        "roteiro2": { "type": "string", "maxLength": 120 },
+        "populacao": { "type": "string", "maxLength": 60 },
+        "carga": { "type": "string", "maxLength": 120 },
+        "cidadesUf": { "type": "string", "maxLength": 160 },
+        "agendado": { "type": "string", "maxLength": 60 },
+        "ano": { "type": "integer" },
+        "peso": { "type": "number" },
+        "dados": { "type": "string", "maxLength": 300 },
+        "entregue": { "type": "string", "maxLength": 60 },
+        "data": { "type": "string", "maxLength": 40 },
+        "hora": { "type": "string", "maxLength": 40 },
+        "faturado": { "type": "string", "maxLength": 40 },
+        "dataEm": { "type": "string", "maxLength": 40 },
+        "horaEm": { "type": "string", "maxLength": 40 },
+        "dig": { "type": "string", "maxLength": 40 },
+        "ent": { "type": "string", "maxLength": 40 },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "atualizadoEm": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "chaveUnica", "cargaId", "importacaoId", "hashConteudo", "presenteUltimaImportacao",
+        "mes", "semana", "motorista", "placa", "sequencia", "tipoOrdem", "nroOrdem", "cliente",
+        "razaoSocial", "volumes", "praca", "total", "rota", "endereco", "cidade", "uf", "tipo1",
+        "tipo2", "entregas", "roteiro", "roteiro2", "populacao", "carga", "cidadesUf", "agendado",
+        "ano", "peso", "dados", "entregue", "data", "hora", "faturado", "dataEm", "horaEm", "dig",
+        "ent", "ownerUid", "atualizadoEm"
+      ]
+    },
+    "PedidoBloco": {
+      "title": "PedidoBloco",
+      "description": "Compressed batch document holding up to 2000 imported orders to stay well within Firestore Free Tier read/write quotas.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ordem": { "type": "integer" },
+        "codec": { "type": "string", "enum": ["gzip-tuple-v1", "json-tuple-v1"], "maxLength": 32 },
+        "hashConteudo": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "qtdPedidos": { "type": "integer" },
+        "includesLegacyPedidos": { "type": "boolean" },
+        "payload": { "type": "string", "minLength": 2, "maxLength": 900000 },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "atualizadoEm": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ordem", "codec", "hashConteudo", "qtdPedidos", "includesLegacyPedidos",
+        "payload", "ownerUid", "atualizadoEm"
+      ]
+    },
+    "Chapa": {
+      "title": "Chapa",
+      "description": "Registered unloading helper (chapa).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "nome": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "apelido": { "type": "string", "maxLength": 100 },
+        "telefone": { "type": "string", "maxLength": 60 },
+        "documento": { "type": "string", "maxLength": 60 },
+        "cidade": { "type": "string", "maxLength": 120 },
+        "valorPadrao": { "type": "number" },
+        "observacao": { "type": "string", "maxLength": 1000 },
+        "ativo": { "type": "boolean" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "criadoEm": { "type": "string", "format": "date-time" },
+        "atualizadoEm": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "nome", "apelido", "telefone", "documento", "cidade", "valorPadrao",
+        "observacao", "ativo", "ownerUid", "criadoEm", "atualizadoEm"
+      ]
+    },
+    "LancamentoChapa": {
+      "title": "LancamentoChapa",
+      "description": "Manual unloading cost entry linked to a load.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "cargaId": { "type": "integer" },
+        "chapaId": { "type": "integer" },
+        "tipoChapa": { "type": "string", "enum": ["CADASTRADO", "EVENTUAL"], "maxLength": 20 },
+        "nomeChapa": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "quantidade": { "type": "integer" },
+        "valorIndividual": { "type": "number" },
+        "valorTotal": { "type": "number" },
+        "dataServico": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "observacao": { "type": "string", "maxLength": 1000 },
+        "responsavel": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "usuarioId": { "type": "integer" },
+        "excluido": { "type": "boolean" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "criadoEm": { "type": "string", "format": "date-time" },
+        "atualizadoEm": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "cargaId", "tipoChapa", "nomeChapa", "quantidade", "valorIndividual",
+        "valorTotal", "dataServico", "observacao", "responsavel", "usuarioId",
+        "excluido", "ownerUid", "criadoEm", "atualizadoEm"
+      ]
+    },
+    "Importacao": {
+      "title": "Importacao",
+      "description": "Spreadsheet import execution summary log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "nomeArquivo": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "usuarioId": { "type": "integer" },
+        "usuarioNome": { "type": "string", "maxLength": 160 },
+        "usuarioEmail": { "type": "string", "maxLength": 200 },
+        "totalLinhas": { "type": "integer" },
+        "inseridos": { "type": "integer" },
+        "atualizados": { "type": "integer" },
+        "semAlteracao": { "type": "integer" },
+        "ausentesNaPlanilha": { "type": "integer" },
+        "cargasCriadas": { "type": "integer" },
+        "cargasAtualizadas": { "type": "integer" },
+        "inconsistencias": { "type": "integer" },
+        "detalhesInconsistencias": { "type": "array" },
+        "status": { "type": "string", "maxLength": 40 },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "criadoEm": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "nomeArquivo", "usuarioId", "usuarioNome", "usuarioEmail", "totalLinhas",
+        "inseridos", "atualizados", "semAlteracao", "ausentesNaPlanilha", "cargasCriadas",
+        "cargasAtualizadas", "inconsistencias", "detalhesInconsistencias", "status",
+        "ownerUid", "criadoEm"
+      ]
+    },
+    "HistoricoAlteracao": {
+      "title": "HistoricoAlteracao",
+      "description": "Immutable operational audit trail entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "entidade": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "entidadeId": { "type": "integer" },
+        "acao": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "descricao": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "dadosAnteriores": { "type": "object" },
+        "dadosNovos": { "type": "object" },
+        "usuarioId": { "type": "integer" },
+        "usuarioEmail": { "type": "string", "maxLength": 200 },
+        "usuarioNome": { "type": "string", "maxLength": 160 },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "criadoEm": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "entidade", "acao", "descricao", "usuarioId", "usuarioEmail",
+        "usuarioNome", "ownerUid", "criadoEm"
+      ]
+    },
+    "Configuracao": {
+      "title": "Configuracao",
+      "description": "System-wide operational settings.",
+      "type": "object",
+      "properties": {
+        "chave": { "type": "string", "enum": ["nomeEmpresa", "valorPadraoChapa", "alertaPercentualMaximo"], "maxLength": 60 },
+        "valor": { "type": "string", "maxLength": 200 },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "atualizadoEm": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chave", "valor", "ownerUid", "atualizadoEm"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profile, role, and activation status."
+    },
+    "/cargas/{cargaId}": {
+      "schema": { "$ref": "#/entities/Carga" },
+      "description": "Consolidated cargo loads."
+    },
+    "/pedidos/{pedidoId}": {
+      "schema": { "$ref": "#/entities/Pedido" },
+      "description": "Legacy individual imported spreadsheet orders."
+    },
+    "/pedidos_blocos/{blocoId}": {
+      "schema": { "$ref": "#/entities/PedidoBloco" },
+      "description": "Compressed batch blocks of imported orders."
+    },
+    "/chapas/{chapaId}": {
+      "schema": { "$ref": "#/entities/Chapa" },
+      "description": "Registered unloading helpers."
+    },
+    "/lancamentos_chapas/{lancamentoId}": {
+      "schema": { "$ref": "#/entities/LancamentoChapa" },
+      "description": "Unloading cost entries linked to loads."
+    },
+    "/importacoes/{importacaoId}": {
+      "schema": { "$ref": "#/entities/Importacao" },
+      "description": "Spreadsheet import logs."
+    },
+    "/historico_alteracoes/{historicoId}": {
+      "schema": { "$ref": "#/entities/HistoricoAlteracao" },
+      "description": "Audit log entries."
+    },
+    "/configuracoes/{chave}": {
+      "schema": { "$ref": "#/entities/Configuracao" },
+      "description": "System configuration key-value entries."
+    }
+  }
+}
