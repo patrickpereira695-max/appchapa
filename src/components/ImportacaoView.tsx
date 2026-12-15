@@ -22,7 +22,7 @@ interface ImportacaoViewProps {
   onNavigateCargas: () => void;
 }
 
-const IMPORT_CHUNK_SIZE = 2500;
+const IMPORT_CHUNK_SIZE = 800;
 
 export function ImportacaoView({ onImportSuccess, onNavigateCargas }: ImportacaoViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);

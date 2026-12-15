@@ -30,14 +30,24 @@ const FIREBASE_JWKS = createRemoteJWKSet(
 );
 
 function loadFirebaseProjectId(): string {
-  try {
-    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    const raw = fs.readFileSync(cfgPath, 'utf8');
-    const parsed = JSON.parse(raw) as { projectId?: string };
-    return String(parsed.projectId ?? '').trim();
-  } catch {
-    return '';
+  const fromEnv = (process.env.FIREBASE_PROJECT_ID || '').trim();
+  if (fromEnv) return fromEnv;
+  const candidates = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(process.cwd(), '..', 'firebase-applet-config.json'),
+  ];
+  for (const cfgPath of candidates) {
+    try {
+      if (!fs.existsSync(cfgPath)) continue;
+      const raw = fs.readFileSync(cfgPath, 'utf8');
+      const parsed = JSON.parse(raw) as { projectId?: string };
+      const pid = String(parsed.projectId ?? '').trim();
+      if (pid) return pid;
+    } catch {
+      // try next path
+    }
   }
+  return '';
 }
 
 const FIREBASE_PROJECT_ID = loadFirebaseProjectId();
@@ -674,12 +684,16 @@ async function fetchConfiguracoes(): Promise<Record<string, unknown>> {
         valorPadraoChapa: 50,
         alertaPercentualMaximo: 3,
       };
-      const { data, error } = await getSupabase().from('configuracoes').select('*').limit(50);
+      const { data, error } = await getSupabase()
+        .from('configuracoes')
+        .select('*')
+        .not('chave', 'like', '__tmp_imp_%')
+        .limit(50);
       if (error) handleSupabaseError(error, 'select configuracoes');
       for (const row of data ?? []) {
         const r = row as Record<string, unknown>;
         const k = String(r['chave'] ?? '');
-        if (!k) continue;
+        if (!k || k.startsWith('__tmp_imp_')) continue;
         map[k] = k === 'nomeEmpresa' ? String(r['valor'] ?? '') : Number(r['valor'] ?? 0) || 0;
       }
       serverCache.configuracoes = map;
@@ -1622,7 +1636,7 @@ function requireWriteRole(user: AppUserDTO): void {
   }
 }
 
-async function startServer() {
+export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '50mb' }));
@@ -2743,12 +2757,30 @@ async function startServer() {
     requireWriteRole(currentUser);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const importacaoId = ++importSessionCounter;
+    const nomeArquivo = String(body['nomeArquivo'] ?? 'planilha.xlsx');
+    const totalLinhas = Number(body['totalLinhas'] ?? 0);
+
     pendingImportSessions.set(importacaoId, {
       userId: currentUser.id,
-      nomeArquivo: String(body['nomeArquivo'] ?? 'planilha.xlsx'),
-      totalLinhas: Number(body['totalLinhas'] ?? 0),
+      nomeArquivo,
+      totalLinhas,
       batches: new Map(),
     });
+
+    if (process.env.VERCEL) {
+      const { error } = await getSupabase()
+        .from('configuracoes')
+        .upsert(
+          {
+            chave: `__tmp_imp_${importacaoId}_meta`,
+            valor: JSON.stringify({ userId: currentUser.id, nomeArquivo, totalLinhas }),
+            atualizado_em: new Date().toISOString(),
+          },
+          { onConflict: 'chave' },
+        );
+      if (error) handleSupabaseError(error, 'init temp import session');
+    }
+
     res.json({ importacaoId });
   });
 
@@ -2757,12 +2789,56 @@ async function startServer() {
     requireWriteRole(currentUser);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const importacaoId = Number(body['importacaoId']);
-    const session = pendingImportSessions.get(importacaoId);
-    if (!session || session.userId !== currentUser.id || !Array.isArray(body['rows'])) {
+    const loteIndex = Number(body['loteIndex'] ?? 0);
+    if (!Number.isFinite(importacaoId) || importacaoId <= 0 || !Array.isArray(body['rows'])) {
       res.status(400).json({ error: 'Dados de lote inválidos.' });
       return;
     }
-    session.batches.set(Number(body['loteIndex'] ?? 0), body['rows'] as Partial<PedidoExcelRow>[]);
+
+    const rows = body['rows'] as Partial<PedidoExcelRow>[];
+    const session = pendingImportSessions.get(importacaoId);
+    if (session) {
+      if (session.userId !== currentUser.id) {
+        res.status(403).json({ error: 'Sessão de importação pertence a outro usuário.' });
+        return;
+      }
+      session.batches.set(loteIndex, rows);
+    }
+
+    if (process.env.VERCEL || !session) {
+      const supabase = getSupabase();
+      if (!session) {
+        const { data: metaRow, error: metaErr } = await supabase
+          .from('configuracoes')
+          .select('valor')
+          .eq('chave', `__tmp_imp_${importacaoId}_meta`)
+          .maybeSingle();
+        if (metaErr) handleSupabaseError(metaErr, 'read temp import meta');
+        if (!metaRow) {
+          res.status(400).json({ error: 'Sessão de importação inválida ou expirada.' });
+          return;
+        }
+        const meta = JSON.parse(String((metaRow as Record<string, unknown>)['valor'] ?? '{}')) as {
+          userId?: number;
+        };
+        if (meta.userId !== currentUser.id) {
+          res.status(403).json({ error: 'Sessão de importação pertence a outro usuário.' });
+          return;
+        }
+      }
+      const { error: batchErr } = await supabase
+        .from('configuracoes')
+        .upsert(
+          {
+            chave: `__tmp_imp_${importacaoId}_b_${String(loteIndex).padStart(5, '0')}`,
+            valor: JSON.stringify(rows),
+            atualizado_em: new Date().toISOString(),
+          },
+          { onConflict: 'chave' },
+        );
+      if (batchErr) handleSupabaseError(batchErr, 'save temp import batch');
+    }
+
     res.json({ ok: true });
   });
 
@@ -2771,19 +2847,66 @@ async function startServer() {
     requireWriteRole(currentUser);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const importacaoId = Number(body['importacaoId']);
-    const session = pendingImportSessions.get(importacaoId);
-    if (!session || session.userId !== currentUser.id) {
-      res.status(400).json({ error: 'Sessão de importação inválida ou já processada.' });
+    if (!Number.isFinite(importacaoId) || importacaoId <= 0) {
+      res.status(400).json({ error: 'Sessão de importação inválida.' });
       return;
     }
+
+    const session = pendingImportSessions.get(importacaoId);
+    const supabase = getSupabase();
     try {
-      const sortedIndices = Array.from(session.batches.keys()).sort((a, b) => a - b);
-      const allRows: Partial<PedidoExcelRow>[] = [];
-      for (const idx of sortedIndices) {
-        allRows.push(...(session.batches.get(idx) ?? []));
+      let nomeArquivo = session?.nomeArquivo ?? 'planilha.xlsx';
+      let allRows: Partial<PedidoExcelRow>[] = [];
+
+      if (session && !process.env.VERCEL) {
+        if (session.userId !== currentUser.id) {
+          res.status(403).json({ error: 'Sessão de importação pertence a outro usuário.' });
+          return;
+        }
+        const sortedIndices = Array.from(session.batches.keys()).sort((a, b) => a - b);
+        for (const idx of sortedIndices) {
+          allRows.push(...(session.batches.get(idx) ?? []));
+        }
+      } else {
+        const { data: tmpRows, error: tmpErr } = await supabase
+          .from('configuracoes')
+          .select('chave,valor')
+          .like('chave', `__tmp_imp_${importacaoId}_%`)
+          .order('chave', { ascending: true });
+        if (tmpErr) handleSupabaseError(tmpErr, 'load temp import batches');
+
+        const rowsMap = new Map<string, string>();
+        for (const r of tmpRows ?? []) {
+          const rec = r as Record<string, unknown>;
+          rowsMap.set(String(rec['chave'] ?? ''), String(rec['valor'] ?? ''));
+        }
+        const metaRaw = rowsMap.get(`__tmp_imp_${importacaoId}_meta`);
+        if (metaRaw) {
+          const meta = JSON.parse(metaRaw) as { userId?: number; nomeArquivo?: string };
+          if (meta.userId !== currentUser.id) {
+            res.status(403).json({ error: 'Sessão de importação pertence a outro usuário.' });
+            return;
+          }
+          if (meta.nomeArquivo) nomeArquivo = meta.nomeArquivo;
+          for (const [k, v] of rowsMap.entries()) {
+            if (k.startsWith(`__tmp_imp_${importacaoId}_b_`)) {
+              const parsedBatch = JSON.parse(v) as Partial<PedidoExcelRow>[];
+              allRows.push(...parsedBatch);
+            }
+          }
+        } else if (session && session.userId === currentUser.id) {
+          const sortedIndices = Array.from(session.batches.keys()).sort((a, b) => a - b);
+          for (const idx of sortedIndices) {
+            allRows.push(...(session.batches.get(idx) ?? []));
+          }
+        } else {
+          res.status(400).json({ error: 'Sessão de importação inválida ou já processada.' });
+          return;
+        }
       }
+
       const importacao = await confirmarImportacaoSupabase({
-        nomeArquivo: session.nomeArquivo,
+        nomeArquivo,
         rows: allRows,
         marcarAusentes: body['marcarAusentes'] !== false,
         user: currentUser,
@@ -2791,6 +2914,12 @@ async function startServer() {
       res.json({ importacao });
     } finally {
       pendingImportSessions.delete(importacaoId);
+      if (process.env.VERCEL) {
+        await supabase
+          .from('configuracoes')
+          .delete()
+          .like('chave', `__tmp_imp_${importacaoId}_%`);
+      }
     }
   });
 
@@ -3207,6 +3336,11 @@ async function startServer() {
   });
 
   app.use('/api', api);
+  return app;
+}
+
+async function startServer() {
+  const app = createApiApp();
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
@@ -3230,4 +3364,6 @@ async function startServer() {
   });
 }
 
-void startServer();
+if (!process.env.VERCEL) {
+  void startServer();
+}

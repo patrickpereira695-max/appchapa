@@ -133,13 +133,17 @@ export default function App() {
         ]);
 
         const meJson = await readJsonSafe<{
-          error?: string;
+          error?: string | { code?: string; message?: string };
           user?: AppUserDTO;
           meta?: { ultimaAtualizacao?: string | null; ultimaPlanilha?: string | null };
         }>(meRes);
 
         if (!meRes.ok || !meJson.user) {
-          throw new Error(meJson.error || 'Erro ao autenticar sessão no servidor.');
+          const errText =
+            typeof meJson.error === 'string'
+              ? meJson.error
+              : meJson.error?.message || 'Erro ao autenticar sessão no servidor.';
+          throw new Error(errText);
         }
 
         setAppUser(meJson.user);
