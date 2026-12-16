@@ -240,12 +240,18 @@ export default function App() {
     return (
       <div className="min-h-screen bg-[#f4f6f9] flex flex-col items-center justify-center p-4">
         <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg overflow-hidden shadow-sm">
-          <div className="bg-[#0B1F3A] px-6 py-6 text-white">
-            <div className="flex items-center gap-2.5">
-              <Truck className="w-6 h-6 text-[#60a5fa]" />
-              <h1 className="text-lg font-bold tracking-tight">CONTROLE DE CHAPAS</h1>
-            </div>
-            <p className="text-xs text-slate-300 mt-1.5">
+          <div className="h-1.5 bg-gradient-to-r from-[#082454] via-[#0047B3] to-[#FFD400]" />
+          <div className="bg-white px-6 pt-6 pb-4 text-center border-b border-slate-100">
+            <img
+              src="/assets/aistudio/Logo.pdf_cd9b83c7.png"
+              alt="Millenium Utilidades Domésticas"
+              referrerPolicy="no-referrer"
+              className="h-24 w-auto mx-auto object-contain"
+            />
+          </div>
+          <div className="bg-[#082454] px-6 py-3.5 text-white text-center">
+            <h1 className="font-display text-sm font-bold tracking-wide">CONTROLE DE CHAPAS</h1>
+            <p className="text-[11px] text-slate-300 mt-0.5">
               Gestão Operacional de Descarga, Custos por Carga e Conciliação Excel
             </p>
           </div>
@@ -263,7 +269,7 @@ export default function App() {
                 type="button"
                 onClick={() => void loadWorkspaceBootstrap(false)}
                 disabled={refreshing}
-                className="w-full h-10 px-4 text-xs font-semibold text-white bg-[#1D63DC] hover:bg-[#1752ba] disabled:opacity-60 rounded-md transition-colors flex items-center justify-center gap-2"
+                className="w-full h-10 px-4 text-xs font-semibold text-white bg-[#0047B3] hover:bg-[#003585] disabled:opacity-60 rounded-md transition-colors flex items-center justify-center gap-2"
               >
                 <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
                 {refreshing ? 'Conectando...' : 'Tentar Novamente'}
@@ -272,7 +278,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleLogin}
-                className="w-full h-10 px-4 text-xs font-semibold text-white bg-[#1D63DC] hover:bg-[#1752ba] rounded-md transition-colors flex items-center justify-center gap-2"
+                className="w-full h-10 px-4 text-xs font-semibold text-white bg-[#0047B3] hover:bg-[#003585] rounded-md transition-colors flex items-center justify-center gap-2"
               >
                 Entrar com Google
               </button>
@@ -318,11 +324,11 @@ export default function App() {
           sidebarCollapsed ? 'lg:justify-center px-2.5' : 'gap-3 px-3'
         } py-2.5 rounded-md text-xs font-medium transition-colors text-left ${
           active
-            ? 'bg-[#1D63DC] text-white font-semibold'
-            : 'text-slate-300 hover:bg-white/10 hover:text-white'
+            ? 'bg-[#0047B3] text-white font-semibold'
+            : 'text-slate-200/85 hover:bg-white/10 hover:text-white'
         }`}
       >
-        <Icon className="w-4 h-4 shrink-0" />
+        <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#FFD400]' : ''}`} />
         <span className={`truncate ${sidebarCollapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
       </button>
     );
@@ -338,19 +344,36 @@ export default function App() {
         />
       )}
 
-      {/* Left Sidebar (Clean Navy ERP) */}
+      {/* Left Sidebar (Millenium Royal Navy ERP) */}
       <aside
-        className={`fixed lg:static inset-y-0 left-0 z-40 bg-[#0B1F3A] text-white flex flex-col shrink-0 transition-all duration-200 border-r border-white/10 ${
+        className={`fixed lg:static inset-y-0 left-0 z-40 bg-[#082454] text-white flex flex-col shrink-0 transition-all duration-200 border-r border-white/10 ${
           sidebarCollapsed ? 'lg:w-16 w-60' : 'w-60'
         } ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
-        <div className="h-14 px-3.5 flex items-center justify-between border-b border-white/10">
+        <div className="h-[3px] bg-gradient-to-r from-[#0047B3] via-[#FFD400] to-[#0047B3]" />
+        <div className="min-h-14 px-3 py-2 flex items-center justify-between gap-2 border-b border-white/10">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Truck className="w-5 h-5 text-[#60a5fa] shrink-0" />
+            <div
+              className={`bg-white rounded-md p-0.5 flex items-center justify-center shrink-0 shadow-xs ${
+                sidebarCollapsed ? 'w-9 h-9' : 'w-10 h-10'
+              }`}
+            >
+              <img
+                src="/assets/aistudio/Logo.pdf_cd9b83c7.png"
+                alt="Millenium"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain"
+              />
+            </div>
             {!sidebarCollapsed && (
-              <span className="font-display font-bold text-sm tracking-tight truncate">
-                CONTROLE DE CHAPAS
-              </span>
+              <div className="min-w-0">
+                <span className="block font-display font-bold text-sm tracking-tight text-white leading-tight truncate">
+                  MILLENIUM
+                </span>
+                <span className="block text-[11px] font-medium text-[#FFD400] leading-tight truncate">
+                  Controle de Chapas
+                </span>
+              </div>
             )}
           </div>
           <button
@@ -365,7 +388,7 @@ export default function App() {
             type="button"
             onClick={() => setSidebarCollapsed((c) => !c)}
             title={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}
-            className="hidden lg:inline-flex text-slate-400 hover:text-white p-1 transition-colors"
+            className="hidden lg:inline-flex text-slate-300 hover:text-[#FFD400] p-1 transition-colors shrink-0"
           >
             {sidebarCollapsed ? (
               <PanelLeftOpen className="w-4 h-4" />
@@ -378,14 +401,14 @@ export default function App() {
         <nav className="flex-1 py-3 px-2 space-y-4 overflow-y-auto">
           <div className="space-y-1">
             {!sidebarCollapsed && (
-              <div className="px-3 pb-1 text-[11px] font-medium text-slate-400">Operação</div>
+              <div className="px-3 pb-1 text-[11px] font-medium text-slate-300/70">Operação</div>
             )}
             {MENU_OPERACAO.map(renderNavButton)}
           </div>
 
           <div className="space-y-1 pt-2 border-t border-white/10">
             {!sidebarCollapsed && (
-              <div className="px-3 pb-1 text-[11px] font-medium text-slate-400">
+              <div className="px-3 pb-1 text-[11px] font-medium text-slate-300/70">
                 Dados & Sistema
               </div>
             )}
@@ -397,15 +420,15 @@ export default function App() {
           {!sidebarCollapsed && (
             <div className="mb-2 px-1">
               <p className="font-semibold text-white truncate">{appUser.nome}</p>
-              <p className="text-[11px] text-slate-400 truncate">{appUser.email}</p>
-              <p className="text-[11px] text-[#60a5fa] mt-0.5 font-medium">{appUser.permissao}</p>
+              <p className="text-[11px] text-slate-300/80 truncate">{appUser.email}</p>
+              <p className="text-[11px] text-[#FFD400] mt-0.5 font-medium">{appUser.permissao}</p>
             </div>
           )}
           <button
             type="button"
             onClick={() => logOut()}
             title="Sair do Sistema"
-            className="w-full flex items-center justify-center gap-2 py-2 px-2.5 bg-white/10 hover:bg-white/15 rounded text-xs font-medium text-slate-200 transition-colors"
+            className="w-full flex items-center justify-center gap-2 py-2 px-2.5 bg-white/10 hover:bg-white/15 rounded text-xs font-medium text-slate-100 transition-colors"
           >
             <LogOut className="w-3.5 h-3.5 shrink-0" />
             <span className={sidebarCollapsed ? 'lg:hidden' : ''}>Sair do Sistema</span>
@@ -415,72 +438,81 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Clean Light Top Header matching SaaS ERP guidelines */}
-        <header className="min-h-14 bg-white border-b border-slate-200 px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-20">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(true)}
-              className="lg:hidden p-1.5 text-slate-700 hover:bg-slate-100 rounded"
-              aria-label="Abrir menu"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
-                <span className="font-semibold text-[#0B1F3A] whitespace-nowrap">
-                  CONTROLE DE CHAPAS
-                </span>
-                <span aria-hidden="true">/</span>
-                <span className="font-mono-num whitespace-nowrap">{todayFormatted}</span>
-                {ultimaPlanilha && (
-                  <>
-                    <span className="hidden md:inline" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="hidden md:inline-flex items-center gap-1 truncate max-w-[220px]">
-                      <FileSpreadsheet className="w-3 h-3 text-emerald-600 shrink-0" />
-                      <span className="truncate">{ultimaPlanilha}</span>
-                    </span>
-                  </>
-                )}
-                {ultimaAtualizacao && (
-                  <>
-                    <span className="hidden lg:inline" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="hidden lg:inline-flex items-center gap-1 whitespace-nowrap">
-                      <Clock className="w-3 h-3 text-slate-400" />
-                      Atualizado em {formatDateTimeBr(ultimaAtualizacao)}
-                    </span>
-                  </>
-                )}
+        {/* Clean Light Top Header with subtle Millenium accent strip */}
+        <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
+          <div className="h-[3px] bg-gradient-to-r from-[#082454] via-[#0047B3] to-[#FFD400]" />
+          <div className="min-h-14 px-4 lg:px-6 py-2 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                className="lg:hidden p-1.5 text-slate-700 hover:bg-slate-100 rounded"
+                aria-label="Abrir menu"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+              <img
+                src="/assets/aistudio/Logo.pdf_cd9b83c7.png"
+                alt="Millenium"
+                referrerPolicy="no-referrer"
+                className="w-8 h-8 object-contain rounded border border-slate-200 p-0.5 lg:hidden shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                  <span className="font-semibold text-[#082454] whitespace-nowrap">
+                    MILLENIUM · CONTROLE DE CHAPAS
+                  </span>
+                  <span aria-hidden="true">/</span>
+                  <span className="font-mono-num whitespace-nowrap">{todayFormatted}</span>
+                  {ultimaPlanilha && (
+                    <>
+                      <span className="hidden md:inline" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="hidden md:inline-flex items-center gap-1 truncate max-w-[220px]">
+                        <FileSpreadsheet className="w-3 h-3 text-emerald-600 shrink-0" />
+                        <span className="truncate">{ultimaPlanilha}</span>
+                      </span>
+                    </>
+                  )}
+                  {ultimaAtualizacao && (
+                    <>
+                      <span className="hidden lg:inline" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="hidden lg:inline-flex items-center gap-1 whitespace-nowrap">
+                        <Clock className="w-3 h-3 text-slate-400" />
+                        Atualizado em {formatDateTimeBr(ultimaAtualizacao)}
+                      </span>
+                    </>
+                  )}
+                </div>
+                <h1 className="text-base font-bold text-[#082454] truncate">{currentMenuTitle}</h1>
               </div>
-              <h1 className="text-base font-bold text-[#0B1F3A] truncate">{currentMenuTitle}</h1>
             </div>
-          </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleTriggerRefresh}
-              disabled={refreshing}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0B1F3A] bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              Atualizar Dados
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedCargaId(null);
-                setSection('importacao');
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1D63DC] hover:bg-[#1752ba] rounded-md transition-colors whitespace-nowrap shrink-0"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              Importar Excel
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleTriggerRefresh}
+                disabled={refreshing}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#082454] bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                Atualizar Dados
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCargaId(null);
+                  setSection('importacao');
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0047B3] hover:bg-[#003585] rounded-md transition-colors whitespace-nowrap shrink-0"
+              >
+                <Upload className="w-3.5 h-3.5 text-[#FFD400]" />
+                Importar Excel
+              </button>
+            </div>
           </div>
         </header>
 

@@ -5,6 +5,9 @@
     --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-sans: 'Public Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --brand-navy: #082454;
+    --brand-blue: #0047b3;
+    --brand-gold: #ffd400;
   }
 
   html,
@@ -13,6 +16,11 @@
     background-color: #f4f6f9;
     color: #0f172a;
     -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background-color: #0047b3;
+    color: #ffffff;
   }
 
   h1,
