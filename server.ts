@@ -17,11 +17,13 @@ import type {
   AppUserDTO,
   CargaResumo,
   ChapaCadastroDTO,
+  ClientesRepresentantesMeta,
   FilterOptions,
   GlobalFilters,
   ImportPreviewItem,
   LancamentoChapaDTO,
   PedidoExcelRow,
+  RepresentanteRef,
 } from './src/shared/types.ts';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'analistapatrick38@gmail.com';
@@ -237,8 +239,15 @@ interface PedidoIndexItem {
   total: number;
 }
 
+interface ClientesRepresentantesStore {
+  meta: ClientesRepresentantesMeta;
+  byCodigo: Map<string, RepresentanteRef[]>;
+  byCodigoSemZeros: Map<string, RepresentanteRef[]>;
+}
+
 const CACHE_TTL_MS = 15_000;
 const PEDIDO_INDEX_TTL_MS = 600_000;
+const CLIENTES_REP_TTL_MS = 60_000;
 const CLIENTE_CACHE_TTL_MS = 30_000;
 
 const serverCache = {
@@ -250,6 +259,7 @@ const serverCache = {
   importacoes: null as ImportacaoDoc[] | null,
   historico: null as HistoricoDoc[] | null,
   configuracoes: null as Record<string, unknown> | null,
+  clientesRepresentantes: null as ClientesRepresentantesStore | null,
 };
 
 const clienteCargaIdsCache = new Map<string, { ids: number[]; fetchedAt: number }>();
@@ -263,6 +273,7 @@ const serverCacheFetchedAt: Record<keyof typeof serverCache, number> = {
   importacoes: 0,
   historico: 0,
   configuracoes: 0,
+  clientesRepresentantes: 0,
 };
 
 const inFlight = {
@@ -274,10 +285,16 @@ const inFlight = {
   importacoes: null as Promise<ImportacaoDoc[]> | null,
   historico: null as Promise<HistoricoDoc[]> | null,
   configuracoes: null as Promise<Record<string, unknown>> | null,
+  clientesRepresentantes: null as Promise<ClientesRepresentantesStore> | null,
 };
 
 function isCacheFresh(key: keyof typeof serverCache): boolean {
-  const ttl = key === 'pedidoIndex' ? PEDIDO_INDEX_TTL_MS : CACHE_TTL_MS;
+  const ttl =
+    key === 'pedidoIndex'
+      ? PEDIDO_INDEX_TTL_MS
+      : key === 'clientesRepresentantes'
+        ? CLIENTES_REP_TTL_MS
+        : CACHE_TTL_MS;
   return (
     serverCache[key] !== null &&
     Date.now() - serverCacheFetchedAt[key] < ttl
@@ -847,12 +864,13 @@ async function fetchConfiguracoes(): Promise<Record<string, unknown>> {
         .from('configuracoes')
         .select('*')
         .not('chave', 'like', '__tmp_imp_%')
+        .not('chave', 'like', '__clientes_rep_%')
         .limit(50);
       if (error) handleSupabaseError(error, 'select configuracoes');
       for (const row of data ?? []) {
         const r = row as Record<string, unknown>;
         const k = String(r['chave'] ?? '');
-        if (!k || k.startsWith('__tmp_imp_')) continue;
+        if (!k || k.startsWith('__tmp_imp_') || k.startsWith('__clientes_rep_')) continue;
         map[k] = k === 'nomeEmpresa' ? String(r['valor'] ?? '') : Number(r['valor'] ?? 0) || 0;
       }
       serverCache.configuracoes = map;
@@ -863,6 +881,152 @@ async function fetchConfiguracoes(): Promise<Record<string, unknown>> {
     }
   })();
   return inFlight.configuracoes;
+}
+
+function normalizeCodigoToken(cod: string): string {
+  const trimmed = cod.trim().toUpperCase();
+  if (/^\d+\.0+$/.test(trimmed)) {
+    return trimmed.replace(/\.0+$/, '');
+  }
+  return trimmed;
+}
+
+function normalizeCodigoClienteSemZeros(cod: string): string {
+  const clean = normalizeCodigoToken(cod);
+  if (/^\d+$/.test(clean)) {
+    return clean.replace(/^0+/, '') || '0';
+  }
+  return clean;
+}
+
+function buildClientesRepresentantesStore(
+  tuples: Array<[string, string, string]>,
+  meta: ClientesRepresentantesMeta,
+): ClientesRepresentantesStore {
+  const byCodigo = new Map<string, RepresentanteRef[]>();
+  const byCodigoSemZeros = new Map<string, RepresentanteRef[]>();
+  const seenPerClient = new Map<string, Set<string>>();
+
+  for (const [rawCod, rawRepCod, rawRepNome] of tuples) {
+    const cod = normalizeCodigoToken(rawCod);
+    const codigoRep = normalizeCodigoToken(rawRepCod);
+    const nomeRep = rawRepNome.trim();
+    if (!cod || (!codigoRep && !nomeRep)) continue;
+
+    const sig = `${codigoRep.toUpperCase()}||${nomeRep.toUpperCase()}`;
+    let seen = seenPerClient.get(cod);
+    if (!seen) {
+      seen = new Set<string>();
+      seenPerClient.set(cod, seen);
+    }
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+
+    const ref: RepresentanteRef = { codigoRep, nomeRep };
+    const list = byCodigo.get(cod) ?? [];
+    list.push(ref);
+    byCodigo.set(cod, list);
+
+    const noZero = normalizeCodigoClienteSemZeros(cod);
+    if (noZero !== cod) {
+      const nzList = byCodigoSemZeros.get(noZero) ?? [];
+      if (!nzList.some((x) => `${x.codigoRep.toUpperCase()}||${x.nomeRep.toUpperCase()}` === sig)) {
+        nzList.push(ref);
+        byCodigoSemZeros.set(noZero, nzList);
+      }
+    }
+  }
+
+  return { meta, byCodigo, byCodigoSemZeros };
+}
+
+async function fetchClientesRepresentantes(forceFresh = false): Promise<ClientesRepresentantesStore> {
+  if (!forceFresh && isCacheFresh('clientesRepresentantes') && serverCache.clientesRepresentantes) {
+    return serverCache.clientesRepresentantes;
+  }
+  if (!forceFresh && inFlight.clientesRepresentantes) return inFlight.clientesRepresentantes;
+  const loader = (async () => {
+    try {
+      const emptyMeta: ClientesRepresentantesMeta = {
+        totalClientes: 0,
+        totalVinculos: 0,
+        totalLinhasLidas: 0,
+        nomeArquivo: '',
+        atualizadoEm: '',
+      };
+      const { data, error } = await getSupabase()
+        .from('configuracoes')
+        .select('chave,valor')
+        .like('chave', '__clientes_rep_%')
+        .order('chave', { ascending: true })
+        .limit(1000);
+      if (error) handleSupabaseError(error, 'select clientes_representantes');
+
+      let meta: ClientesRepresentantesMeta = emptyMeta;
+      const chunkRows: Array<{ idx: number; valor: string }> = [];
+
+      for (const row of data ?? []) {
+        const r = row as Record<string, unknown>;
+        const k = String(r['chave'] ?? '');
+        const v = String(r['valor'] ?? '');
+        if (k === '__clientes_rep_meta') {
+          try {
+            const parsed = JSON.parse(v) as Partial<ClientesRepresentantesMeta>;
+            meta = {
+              totalClientes: Number(parsed.totalClientes ?? 0),
+              totalVinculos: Number(parsed.totalVinculos ?? 0),
+              totalLinhasLidas: Number(parsed.totalLinhasLidas ?? 0),
+              nomeArquivo: String(parsed.nomeArquivo ?? ''),
+              atualizadoEm: String(parsed.atualizadoEm ?? ''),
+            };
+          } catch {
+            meta = emptyMeta;
+          }
+        } else if (k.startsWith('__clientes_rep_chunk_')) {
+          const idx = Number(k.slice('__clientes_rep_chunk_'.length)) || 0;
+          chunkRows.push({ idx, valor: v });
+        }
+      }
+
+      chunkRows.sort((a, b) => a.idx - b.idx);
+      const tuples: Array<[string, string, string]> = [];
+      for (const ch of chunkRows) {
+        try {
+          const arr = JSON.parse(ch.valor);
+          if (Array.isArray(arr)) {
+            for (const item of arr) {
+              if (Array.isArray(item) && item.length >= 3) {
+                tuples.push([String(item[0] ?? ''), String(item[1] ?? ''), String(item[2] ?? '')]);
+              }
+            }
+          }
+        } catch {
+          // ignore malformed chunk
+        }
+      }
+
+      const store = buildClientesRepresentantesStore(tuples, meta);
+      serverCache.clientesRepresentantes = store;
+      serverCacheFetchedAt.clientesRepresentantes = Date.now();
+      return store;
+    } finally {
+      if (!forceFresh) inFlight.clientesRepresentantes = null;
+    }
+  })();
+  if (!forceFresh) inFlight.clientesRepresentantes = loader;
+  return loader;
+}
+
+function lookupClienteRepresentantes(
+  codigoCliente: string,
+  store: ClientesRepresentantesStore,
+): RepresentanteRef[] {
+  const cod = normalizeCodigoToken(codigoCliente);
+  if (!cod) return [];
+  const exact = store.byCodigo.get(cod);
+  if (exact && exact.length > 0) return exact;
+  const noZero = normalizeCodigoClienteSemZeros(cod);
+  return store.byCodigoSemZeros.get(noZero) ?? [];
 }
 
 async function registrarHistorico(params: {
@@ -3303,9 +3467,11 @@ export function createApiApp(): express.Express {
       })
       .sort((a, b) => b.custoChapas - a.custoChapas);
 
-    // Ranking de Clientes (pedidos filtrados + chapas vinculados ao cliente)
+    // Ranking de Clientes (pedidos filtrados + chapas vinculados ao cliente + representantes)
+    const clientesRepStore = await fetchClientesRepresentantes();
     type ClienteRankBucket = {
       chave: string;
+      codigoCliente: string;
       cargaIds: Set<number>;
       cargasComChapaIds: Set<number>;
       qtdChapas: number;
@@ -3329,6 +3495,7 @@ export function createApiApp(): express.Express {
       if (!bucket) {
         bucket = {
           chave: label,
+          codigoCliente: cod,
           cargaIds: new Set<number>(),
           cargasComChapaIds: new Set<number>(),
           qtdChapas: 0,
@@ -3336,8 +3503,13 @@ export function createApiApp(): express.Express {
           custoChapas: 0,
         };
         clienteMap.set(key, bucket);
-      } else if (label.length > bucket.chave.length) {
-        bucket.chave = label;
+      } else {
+        if (label.length > bucket.chave.length) {
+          bucket.chave = label;
+        }
+        if (!bucket.codigoCliente && cod) {
+          bucket.codigoCliente = cod;
+        }
       }
       if (label) byFullLabelLower.set(label.toLowerCase(), key);
       if (cod) byCodLower.set(cod.toLowerCase(), key);
@@ -3383,6 +3555,8 @@ export function createApiApp(): express.Express {
         const custoChapas = Math.round(b.custoChapas * 100) / 100;
         return {
           chave: b.chave,
+          codigoCliente: b.codigoCliente,
+          representantes: lookupClienteRepresentantes(b.codigoCliente, clientesRepStore),
           qtdCargas: b.cargaIds.size,
           cargasComChapa: b.cargasComChapaIds.size,
           qtdChapas: b.qtdChapas,
@@ -3397,7 +3571,7 @@ export function createApiApp(): express.Express {
           b.qtdChapas - a.qtdChapas ||
           b.valorCargas - a.valorCargas,
       )
-      .slice(0, 500);
+      .slice(0, 1000);
 
     res.json({
       porMes,
@@ -3552,6 +3726,166 @@ export function createApiApp(): express.Express {
       acao: 'EDICAO',
       descricao: 'Configurações do sistema atualizadas.',
       dadosNovos: body,
+      user: currentUser,
+    });
+    res.json({ ok: true });
+  });
+
+  // 12b. /api/clientes-representantes
+  route.get('/clientes-representantes/resumo', async (_req, res) => {
+    const store = await fetchClientesRepresentantes();
+    res.json({ meta: store.meta });
+  });
+
+  route.get('/clientes-representantes/buscar', async (req, res) => {
+    const codigo = String(req.query['codigo'] ?? '').trim();
+    if (!codigo) {
+      res.status(400).json({ error: 'Informe o código do cliente.' });
+      return;
+    }
+    const store = await fetchClientesRepresentantes();
+    const representantes = lookupClienteRepresentantes(codigo, store);
+    res.json({
+      codigo: normalizeCodigoToken(codigo),
+      representantes,
+      meta: store.meta,
+    });
+  });
+
+  route.post('/clientes-representantes/iniciar', async (req: AuthenticatedRequest, res) => {
+    const currentUser = req.appUser!;
+    requireWriteRole(currentUser);
+    const { error } = await getSupabase()
+      .from('configuracoes')
+      .delete()
+      .like('chave', '__clientes_rep_%');
+    if (error) handleSupabaseError(error, 'clear old clientes_representantes');
+    invalidateServerCache('clientesRepresentantes');
+    res.json({ ok: true });
+  });
+
+  route.post('/clientes-representantes/lote', async (req: AuthenticatedRequest, res) => {
+    const currentUser = req.appUser!;
+    requireWriteRole(currentUser);
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const loteIndex = Number(body['loteIndex']);
+    const rawItems = Array.isArray(body['items']) ? body['items'] : [];
+
+    if (!Number.isInteger(loteIndex) || loteIndex < 0 || loteIndex >= 500) {
+      res.status(400).json({ error: 'Índice de lote inválido.' });
+      return;
+    }
+    if (rawItems.length === 0 || rawItems.length > 5000) {
+      res.status(400).json({ error: 'Tamanho de lote inválido (máximo 5.000 por lote).' });
+      return;
+    }
+
+    const tuples: Array<[string, string, string]> = [];
+    for (const entry of rawItems) {
+      let cod = '';
+      let repCod = '';
+      let repNome = '';
+      if (Array.isArray(entry)) {
+        cod = truncStr(normalizeCodigoToken(normalizeCellString(entry[0])), 80);
+        repCod = truncStr(normalizeCodigoToken(normalizeCellString(entry[1])), 60);
+        repNome = truncStr(normalizeCellString(entry[2]), 160);
+      } else if (entry && typeof entry === 'object') {
+        const rec = entry as Record<string, unknown>;
+        cod = truncStr(normalizeCodigoToken(normalizeCellString(rec['codigoCliente'])), 80);
+        repCod = truncStr(normalizeCodigoToken(normalizeCellString(rec['codigoRep'])), 60);
+        repNome = truncStr(normalizeCellString(rec['nomeRep']), 160);
+      }
+      if (!cod || (!repCod && !repNome)) continue;
+      tuples.push([cod, repCod, repNome]);
+    }
+
+    if (tuples.length === 0) {
+      res.status(400).json({ error: 'Nenhum vínculo válido no lote.' });
+      return;
+    }
+
+    const { error } = await getSupabase()
+      .from('configuracoes')
+      .upsert(
+        {
+          chave: `__clientes_rep_chunk_${loteIndex}`,
+          valor: JSON.stringify(tuples),
+          atualizado_em: new Date().toISOString(),
+        },
+        { onConflict: 'chave' },
+      );
+    if (error) handleSupabaseError(error, `upsert clientes_rep_chunk_${loteIndex}`);
+    res.json({ ok: true, count: tuples.length });
+  });
+
+  route.post('/clientes-representantes/finalizar', async (req: AuthenticatedRequest, res) => {
+    const currentUser = req.appUser!;
+    requireWriteRole(currentUser);
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const nomeArquivo = truncStr(
+      String(body['nomeArquivo'] ?? 'clientes_representantes.xlsx').trim(),
+      160,
+    );
+    const totalLinhasLidas = Math.max(0, Math.trunc(Number(body['totalLinhasLidas'] ?? 0) || 0));
+
+    invalidateServerCache('clientesRepresentantes');
+    const store = await fetchClientesRepresentantes(true);
+
+    let totalVinculos = 0;
+    for (const reps of store.byCodigo.values()) {
+      totalVinculos += reps.length;
+    }
+    const nowIso = new Date().toISOString();
+    const meta: ClientesRepresentantesMeta = {
+      totalClientes: store.byCodigo.size,
+      totalVinculos,
+      totalLinhasLidas: totalLinhasLidas || totalVinculos,
+      nomeArquivo,
+      atualizadoEm: nowIso,
+    };
+    store.meta = meta;
+
+    const { error } = await getSupabase()
+      .from('configuracoes')
+      .upsert(
+        {
+          chave: '__clientes_rep_meta',
+          valor: JSON.stringify(meta),
+          atualizado_em: nowIso,
+        },
+        { onConflict: 'chave' },
+      );
+    if (error) handleSupabaseError(error, 'upsert clientes_rep_meta');
+
+    serverCache.clientesRepresentantes = store;
+    serverCacheFetchedAt.clientesRepresentantes = Date.now();
+
+    await registrarHistorico({
+      entidade: 'CLIENTES_REPRESENTANTES',
+      acao: 'IMPORTACAO',
+      descricao: `Importação de ${meta.totalVinculos} vínculos (${meta.totalClientes} clientes únicos) da planilha "${nomeArquivo}".`,
+      dadosNovos: meta as unknown as Record<string, unknown>,
+      user: currentUser,
+    });
+
+    res.json({ ok: true, meta });
+  });
+
+  route.delete('/clientes-representantes', async (req: AuthenticatedRequest, res) => {
+    const currentUser = req.appUser!;
+    requireWriteRole(currentUser);
+    const { error } = await getSupabase()
+      .from('configuracoes')
+      .delete()
+      .like('chave', '__clientes_rep_%');
+    if (error) handleSupabaseError(error, 'delete clientes_representantes');
+    invalidateServerCache('clientesRepresentantes');
+    await registrarHistorico({
+      entidade: 'CLIENTES_REPRESENTANTES',
+      acao: 'EXCLUSAO',
+      descricao: 'Base de clientes x representantes removida.',
       user: currentUser,
     });
     res.json({ ok: true });

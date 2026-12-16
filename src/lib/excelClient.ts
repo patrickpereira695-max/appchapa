@@ -6,13 +6,246 @@ import {
   normalizeCellString,
   parsePtBrNumber,
 } from '../shared/excel.ts';
-import type { PedidoExcelRow } from '../shared/types.ts';
+import type { ClienteRepresentanteItem, PedidoExcelRow } from '../shared/types.ts';
 
 export interface ParsedExcelResult {
   nomeArquivo: string;
   rows: PedidoExcelRow[];
   colunasReconhecidas: string[];
   colunasIgnoradas: string[];
+}
+
+function normalizeHeaderToken(value: unknown): string {
+  return String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export interface ParsedClientesRepsResult {
+  nomeArquivo: string;
+  sheetsRead: number;
+  totalLinhasLidas: number;
+  totalClientes: number;
+  items: ClienteRepresentanteItem[];
+}
+
+function expandWorksheetRangeIfNeeded(worksheet: XLSX.WorkSheet) {
+  let minR = Number.MAX_SAFE_INTEGER;
+  let minC = Number.MAX_SAFE_INTEGER;
+  let maxR = -1;
+  let maxC = -1;
+
+  if (worksheet['!ref']) {
+    try {
+      const existing = XLSX.utils.decode_range(worksheet['!ref']);
+      minR = existing.s.r;
+      minC = existing.s.c;
+      maxR = existing.e.r;
+      maxC = existing.e.c;
+    } catch {
+      // ignore malformed !ref
+    }
+  }
+
+  for (const key of Object.keys(worksheet)) {
+    if (key.startsWith('!')) continue;
+    const cell = XLSX.utils.decode_cell(key);
+    if (!Number.isFinite(cell.r) || !Number.isFinite(cell.c)) continue;
+    if (cell.r < minR) minR = cell.r;
+    if (cell.c < minC) minC = cell.c;
+    if (cell.r > maxR) maxR = cell.r;
+    if (cell.c > maxC) maxC = cell.c;
+  }
+
+  if (maxR >= 0 && maxC >= 0) {
+    worksheet['!ref'] = XLSX.utils.encode_range({
+      s: { r: Math.min(minR, 0), c: Math.min(minC, 0) },
+      e: { r: maxR, c: maxC },
+    });
+  }
+}
+
+function detectClientesRepsHeaderColumns(headerRow: string[]) {
+  const findHeaderIndex = (candidates: string[]): number => {
+    for (const c of candidates) {
+      const idx = headerRow.findIndex((h) => h === c);
+      if (idx >= 0) return idx;
+    }
+    return -1;
+  };
+
+  const idxCodCliente = findHeaderIndex([
+    'codigo cliente',
+    'cod cliente',
+    'codigo do cliente',
+    'cod do cliente',
+    'cd cliente',
+    'cliente codigo',
+    'cliente',
+  ]);
+  const idxCodRep = findHeaderIndex([
+    'codigo rep',
+    'cod rep',
+    'codigo representante',
+    'cod representante',
+    'codigo do representante',
+    'cod do representante',
+    'cd rep',
+    'codigo vendedor',
+    'cod vendedor',
+    'rep codigo',
+  ]);
+  let idxNomeRep = findHeaderIndex([
+    'nome rep',
+    'nome representante',
+    'nome do representante',
+    'representante',
+    'nome vendedor',
+    'vendedor',
+    'rep nome',
+  ]);
+
+  if (idxNomeRep === idxCodRep) {
+    idxNomeRep = -1;
+  }
+
+  if (idxCodCliente < 0 || (idxCodRep < 0 && idxNomeRep < 0)) {
+    return null;
+  }
+
+  return { idxCodCliente, idxCodRep, idxNomeRep };
+}
+
+function readWorkbookFlexible(buffer: ArrayBuffer, fileName: string): XLSX.WorkBook {
+  if (/\.csv$/i.test(fileName)) {
+    const bytes = new Uint8Array(buffer);
+    let text: string;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      text = new TextDecoder('windows-1252').decode(bytes);
+    }
+    const firstLine = text.split(/\r?\n/, 1)[0] ?? '';
+    const semiCount = (firstLine.match(/;/g) || []).length;
+    const commaCount = (firstLine.match(/,/g) || []).length;
+    const tabCount = (firstLine.match(/\t/g) || []).length;
+    const FS =
+      tabCount > semiCount && tabCount > commaCount
+        ? '\t'
+        : semiCount >= commaCount && semiCount > 0
+          ? ';'
+          : ',';
+    return XLSX.read(text, { type: 'string', FS, cellDates: false });
+  }
+  return XLSX.read(buffer, { type: 'array', cellDates: false });
+}
+
+export async function parseClientesRepresentantesFile(
+  file: File,
+): Promise<ParsedClientesRepsResult> {
+  const buffer = await file.arrayBuffer();
+  const workbook = readWorkbookFlexible(buffer, file.name);
+  if (workbook.SheetNames.length === 0) {
+    throw new Error('A planilha não contém abas legíveis.');
+  }
+
+  const dedup = new Set<string>();
+  const uniqueClients = new Set<string>();
+  const items: ClienteRepresentanteItem[] = [];
+  let totalLinhasLidas = 0;
+  let sheetsRead = 0;
+  let lastCols: { idxCodCliente: number; idxCodRep: number; idxNomeRep: number } | null = null;
+
+  for (const sheetName of workbook.SheetNames) {
+    const worksheet = workbook.Sheets[sheetName];
+    if (!worksheet) continue;
+    expandWorksheetRangeIfNeeded(worksheet);
+    const rawMatrix = XLSX.utils.sheet_to_json<unknown[]>(worksheet, {
+      header: 1,
+      defval: '',
+      raw: true,
+    });
+    if (rawMatrix.length === 0) continue;
+
+    let cols: { idxCodCliente: number; idxCodRep: number; idxNomeRep: number } | null = null;
+    let dataStartRow = 1;
+
+    const maxHeaderScan = Math.min(10, rawMatrix.length);
+    for (let r = 0; r < maxHeaderScan; r++) {
+      const candidateRow = (rawMatrix[r] ?? []).map(normalizeHeaderToken);
+      const detected = detectClientesRepsHeaderColumns(candidateRow);
+      if (detected) {
+        cols = detected;
+        dataStartRow = r + 1;
+        break;
+      }
+    }
+
+    // Continuation sheet (e.g., Planilha2 in .xls splits > 65,536 rows without repeating headers)
+    if (!cols && lastCols) {
+      const firstRow = rawMatrix[0];
+      if (Array.isArray(firstRow)) {
+        const testCod = normalizeCellString(firstRow[lastCols.idxCodCliente]);
+        const testRep =
+          lastCols.idxCodRep >= 0
+            ? normalizeCellString(firstRow[lastCols.idxCodRep])
+            : normalizeCellString(firstRow[lastCols.idxNomeRep]);
+        if (testCod && testRep) {
+          cols = lastCols;
+          dataStartRow = 0;
+        }
+      }
+    }
+
+    if (!cols) continue;
+    lastCols = cols;
+    sheetsRead++;
+
+    for (let r = dataStartRow; r < rawMatrix.length; r++) {
+      const row = rawMatrix[r];
+      if (!Array.isArray(row)) continue;
+      const codigoCliente = normalizeCellString(row[cols.idxCodCliente]);
+      const codigoRep = cols.idxCodRep >= 0 ? normalizeCellString(row[cols.idxCodRep]) : '';
+      const nomeRep = cols.idxNomeRep >= 0 ? normalizeCellString(row[cols.idxNomeRep]) : '';
+
+      if (!codigoCliente && !codigoRep && !nomeRep) continue;
+      totalLinhasLidas++;
+      if (!codigoCliente || (!codigoRep && !nomeRep)) continue;
+
+      const codUpper = codigoCliente.toUpperCase();
+      const dedupKey = `${codUpper}||${codigoRep.toUpperCase()}||${nomeRep.toUpperCase()}`;
+      if (dedup.has(dedupKey)) continue;
+      dedup.add(dedupKey);
+      uniqueClients.add(codUpper);
+
+      items.push({
+        codigoCliente,
+        codigoRep,
+        nomeRep,
+      });
+    }
+  }
+
+  if (sheetsRead === 0) {
+    throw new Error(
+      'Cabeçalho não reconhecido. Use colunas como: Codigo Cliente, Codigo Rep e Nome Rep.',
+    );
+  }
+
+  if (items.length === 0) {
+    throw new Error('Nenhum vínculo válido entre cliente e representante foi encontrado na planilha.');
+  }
+
+  return {
+    nomeArquivo: file.name,
+    sheetsRead,
+    totalLinhasLidas,
+    totalClientes: uniqueClients.size,
+    items,
+  };
 }
 
 export async function parseSpreadsheetFile(file: File): Promise<ParsedExcelResult> {

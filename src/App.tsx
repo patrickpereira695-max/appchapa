@@ -17,6 +17,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
+  Search,
   Settings,
   Truck,
   Upload,
@@ -24,13 +25,16 @@ import {
   X,
 } from 'lucide-react';
 import { auth, authFetch, logOut, readJsonSafe, signInWithGoogle } from './lib/firebase.ts';
-import { formatDateTimeBr } from './lib/format.ts';
+import { parseClientesRepresentantesFile } from './lib/excelClient.ts';
+import { formatDateTimeBr, formatNumber } from './lib/format.ts';
 import {
   EMPTY_FILTERS,
   type AppUserDTO,
   type ChapaCadastroDTO,
+  type ClientesRepresentantesMeta,
   type FilterOptions,
   type GlobalFilters,
+  type RepresentanteRef,
 } from './shared/types.ts';
 import { CargaDetalheView } from './components/CargaDetalheView.tsx';
 import { CargasView } from './components/CargasView.tsx';
@@ -110,6 +114,20 @@ export default function App() {
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
 
+  const [repMeta, setRepMeta] = useState<ClientesRepresentantesMeta | null>(null);
+  const [repUploading, setRepUploading] = useState(false);
+  const [repProgressText, setRepProgressText] = useState('');
+  const [repStatusMsg, setRepStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [repLookupOpen, setRepLookupOpen] = useState(false);
+  const [repSearchCode, setRepSearchCode] = useState('');
+  const [repSearchLoading, setRepSearchLoading] = useState(false);
+  const [repSearchError, setRepSearchError] = useState('');
+  const [repSearchResult, setRepSearchResult] = useState<{
+    codigo: string;
+    representantes: RepresentanteRef[];
+  } | null>(null);
+
+  const repFileInputRef = useRef<HTMLInputElement>(null);
   const lastSyncAtRef = useRef(0);
 
   useEffect(() => {
@@ -125,11 +143,12 @@ export default function App() {
       if (!fbUser) return;
       if (!silent) setRefreshing(true);
       try {
-        const [meRes, filtrosRes, chapasRes, cfgRes] = await Promise.all([
+        const [meRes, filtrosRes, chapasRes, cfgRes, repRes] = await Promise.all([
           authFetch('/api/me'),
           authFetch('/api/filtros'),
           authFetch('/api/chapas'),
           authFetch('/api/configuracoes'),
+          authFetch('/api/clientes-representantes/resumo'),
         ]);
 
         const meJson = await readJsonSafe<{
@@ -161,6 +180,12 @@ export default function App() {
           const cfgJson = await readJsonSafe<{ configuracoes?: { valorPadraoChapa?: number } }>(cfgRes);
           if (cfgJson.configuracoes?.valorPadraoChapa) {
             setDefaultValorPadrao(Number(cfgJson.configuracoes.valorPadraoChapa));
+          }
+        }
+        if (repRes.ok) {
+          const repJson = await readJsonSafe<{ meta?: ClientesRepresentantesMeta }>(repRes);
+          if (repJson.meta) {
+            setRepMeta(repJson.meta);
           }
         }
         lastSyncAtRef.current = Date.now();
@@ -225,6 +250,119 @@ export default function App() {
       await signInWithGoogle();
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Falha ao entrar com Google.');
+    }
+  };
+
+  const handleImportClientesReps = async (file: File | undefined) => {
+    if (!file) return;
+    setRepUploading(true);
+    setRepProgressText('Lendo planilha...');
+    setRepStatusMsg(null);
+    try {
+      const parsed = await parseClientesRepresentantesFile(file);
+      const batchSize = 4000;
+      const totalBatches = Math.max(1, Math.ceil(parsed.items.length / batchSize));
+
+      setRepProgressText('Preparando base...');
+      const initRes = await authFetch('/api/clientes-representantes/iniciar', {
+        method: 'POST',
+      });
+      const initJson = await readJsonSafe<{ error?: string }>(initRes);
+      if (!initRes.ok) {
+        throw new Error(initJson.error || 'Erro ao iniciar importação.');
+      }
+
+      let completedBatches = 0;
+      let nextIdx = 0;
+      const concurrency = Math.min(4, totalBatches);
+
+      await Promise.all(
+        Array.from({ length: concurrency }, async () => {
+          while (true) {
+            const b = nextIdx++;
+            if (b >= totalBatches) break;
+            const start = b * batchSize;
+            const slice = parsed.items
+              .slice(start, start + batchSize)
+              .map((item) => [item.codigoCliente, item.codigoRep, item.nomeRep]);
+
+            const res = await authFetch('/api/clientes-representantes/lote', {
+              method: 'POST',
+              body: JSON.stringify({
+                loteIndex: b,
+                items: slice,
+              }),
+            });
+            const json = await readJsonSafe<{ error?: string }>(res);
+            if (!res.ok) {
+              throw new Error(json.error || `Erro ao enviar lote ${b + 1}/${totalBatches}.`);
+            }
+            completedBatches++;
+            setRepProgressText(`Salvando ${completedBatches}/${totalBatches}...`);
+          }
+        }),
+      );
+
+      setRepProgressText('Finalizando...');
+      const finRes = await authFetch('/api/clientes-representantes/finalizar', {
+        method: 'POST',
+        body: JSON.stringify({
+          nomeArquivo: parsed.nomeArquivo,
+          totalLinhasLidas: parsed.totalLinhasLidas,
+        }),
+      });
+      const finJson = await readJsonSafe<{ error?: string; meta?: ClientesRepresentantesMeta }>(
+        finRes,
+      );
+      if (!finRes.ok || !finJson.meta) {
+        throw new Error(finJson.error || 'Erro ao finalizar importação.');
+      }
+
+      setRepMeta(finJson.meta);
+      setRepStatusMsg({
+        ok: true,
+        text: `${formatNumber(finJson.meta.totalClientes)} cli. · ${formatNumber(finJson.meta.totalVinculos)} vínc.`,
+      });
+      setRefreshTrigger((n) => n + 1);
+    } catch (err) {
+      setRepStatusMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Erro ao importar planilha.',
+      });
+    } finally {
+      setRepUploading(false);
+      setRepProgressText('');
+    }
+  };
+
+  const handleSearchClienteRep = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cod = repSearchCode.trim();
+    if (!cod) return;
+    setRepSearchLoading(true);
+    setRepSearchError('');
+    try {
+      const res = await authFetch(
+        `/api/clientes-representantes/buscar?codigo=${encodeURIComponent(cod)}`,
+      );
+      const json = await readJsonSafe<{
+        error?: string;
+        codigo?: string;
+        representantes?: RepresentanteRef[];
+        meta?: ClientesRepresentantesMeta;
+      }>(res);
+      if (!res.ok) {
+        throw new Error(json.error || 'Erro ao consultar cliente.');
+      }
+      if (json.meta) setRepMeta(json.meta);
+      setRepSearchResult({
+        codigo: json.codigo ?? cod,
+        representantes: json.representantes ?? [],
+      });
+    } catch (err) {
+      setRepSearchError(err instanceof Error ? err.message : 'Erro ao consultar.');
+    } finally {
+      setRepSearchLoading(false);
     }
   };
 
@@ -413,6 +551,100 @@ export default function App() {
               </div>
             )}
             {MENU_SISTEMA.map(renderNavButton)}
+
+            {appUser.permissao !== 'VISUALIZADOR' && (
+              <div className="pt-1.5">
+                <input
+                  ref={repFileInputRef}
+                  type="file"
+                  accept=".xlsx,.xls,.xlsb,.csv"
+                  onChange={(e) => {
+                    void handleImportClientesReps(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+                {sidebarCollapsed ? (
+                  <button
+                    type="button"
+                    disabled={repUploading}
+                    onClick={() => repFileInputRef.current?.click()}
+                    title="Importar Clientes x Representantes (.xlsx)"
+                    className="w-full flex items-center justify-center px-2.5 py-2 rounded-md text-xs text-slate-300/80 hover:bg-white/10 hover:text-white transition-colors"
+                  >
+                    <FileSpreadsheet className={`w-4 h-4 ${repUploading ? 'animate-pulse' : ''}`} />
+                  </button>
+                ) : (
+                  <div className="mx-1 px-2.5 py-2 rounded-md bg-white/[0.04] border border-white/10">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[11px] font-medium text-slate-300/85 truncate">
+                        Clientes x Rep.
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {repMeta && repMeta.totalClientes > 0 && (
+                          <span
+                            className="text-[10px] font-mono-num text-[#FFD400]/90"
+                            title={`${formatNumber(repMeta.totalClientes)} clientes únicos e ${formatNumber(repMeta.totalVinculos)} vínculos`}
+                          >
+                            {formatNumber(repMeta.totalClientes)} cli.
+                          </span>
+                        )}
+                        {repMeta && repMeta.totalVinculos > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRepSearchError('');
+                              setRepSearchResult(null);
+                              setRepLookupOpen(true);
+                            }}
+                            title="Verificar cliente importado"
+                            className="text-slate-300/80 hover:text-[#FFD400] transition-colors p-0.5"
+                          >
+                            <Search className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={repUploading}
+                      onClick={() => repFileInputRef.current?.click()}
+                      title="Importar planilha com Codigo Cliente, Codigo Rep e Nome Rep"
+                      className="w-full mt-1.5 h-7 px-2 rounded bg-white/5 hover:bg-white/10 disabled:opacity-60 border border-dashed border-white/20 text-[11px] text-slate-200 flex items-center justify-between gap-1.5 transition-colors"
+                    >
+                      <span className="inline-flex items-center gap-1.5 truncate">
+                        <FileSpreadsheet className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                        <span className="truncate">
+                          {repUploading
+                            ? repProgressText || 'Importando...'
+                            : repMeta?.nomeArquivo
+                              ? 'Atualizar planilha'
+                              : 'Importar planilha'}
+                        </span>
+                      </span>
+                      <Upload className="w-3 h-3 text-slate-400 shrink-0" />
+                    </button>
+                    {repStatusMsg ? (
+                      <p
+                        className={`mt-1 text-[10px] leading-tight truncate ${
+                          repStatusMsg.ok ? 'text-emerald-300' : 'text-red-300'
+                        }`}
+                        title={repStatusMsg.text}
+                      >
+                        {repStatusMsg.text}
+                      </p>
+                    ) : repMeta && repMeta.totalVinculos > 0 ? (
+                      <p
+                        className="mt-1 text-[10px] font-mono-num text-slate-300/75 truncate"
+                        title={`${repMeta.nomeArquivo} — ${formatNumber(repMeta.totalVinculos)} vínculos em ${formatNumber(repMeta.totalClientes)} clientes`}
+                      >
+                        {formatNumber(repMeta.totalVinculos)} vínculos salvos
+                      </p>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </nav>
 
@@ -605,6 +837,97 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {repLookupOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg shadow-lg overflow-hidden">
+            <div className="bg-[#082454] px-4 py-3 text-white flex items-center justify-between">
+              <h3 className="text-xs font-bold tracking-wide">
+                Conferir Base Clientes x Representantes
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRepLookupOpen(false)}
+                className="text-slate-300 hover:text-white p-0.5"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3 text-xs">
+              {repMeta && (
+                <div className="grid grid-cols-3 gap-2 bg-slate-50 border border-slate-200 rounded-md p-2.5">
+                  <div>
+                    <div className="text-[10px] text-slate-500">Linhas lidas</div>
+                    <div className="font-mono-num font-bold text-[#082454]">
+                      {formatNumber(repMeta.totalLinhasLidas || repMeta.totalVinculos)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-slate-500">Vínculos salvos</div>
+                    <div className="font-mono-num font-bold text-[#0047B3]">
+                      {formatNumber(repMeta.totalVinculos)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-slate-500">Clientes únicos</div>
+                    <div className="font-mono-num font-bold text-emerald-700">
+                      {formatNumber(repMeta.totalClientes)}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <form onSubmit={handleSearchClienteRep} className="flex gap-2">
+                <input
+                  type="text"
+                  value={repSearchCode}
+                  onChange={(e) => setRepSearchCode(e.target.value)}
+                  placeholder="Digite o código do cliente (ex.: 173108)..."
+                  className="flex-1 h-9 px-3 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#0047B3]"
+                />
+                <button
+                  type="submit"
+                  disabled={repSearchLoading}
+                  className="h-9 px-3.5 text-xs font-semibold text-white bg-[#0047B3] hover:bg-[#003585] disabled:opacity-60 rounded-md"
+                >
+                  {repSearchLoading ? 'Buscando...' : 'Consultar'}
+                </button>
+              </form>
+
+              {repSearchError && (
+                <div className="p-2.5 bg-red-50 border border-red-200 rounded text-red-700">
+                  {repSearchError}
+                </div>
+              )}
+
+              {repSearchResult && (
+                <div className="border border-slate-200 rounded-md p-3">
+                  <div className="font-semibold text-[#082454] mb-1.5">
+                    Cliente <span className="font-mono-num">{repSearchResult.codigo}</span>
+                  </div>
+                  {repSearchResult.representantes.length === 0 ? (
+                    <p className="text-slate-500">
+                      Nenhum representante associado a este código na base importada.
+                    </p>
+                  ) : (
+                    <ul className="space-y-1">
+                      {repSearchResult.representantes.map((r, i) => (
+                        <li key={`${r.codigoRep}-${i}`} className="flex items-center gap-2">
+                          <span className="font-mono-num font-bold text-[#0047B3]">
+                            {r.codigoRep || '—'}
+                          </span>
+                          <span className="text-slate-400">—</span>
+                          <span className="font-medium text-slate-800">{r.nomeRep || '—'}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

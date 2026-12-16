@@ -3,7 +3,7 @@ import { Download } from 'lucide-react';
 import { authFetch } from '../lib/firebase.ts';
 import { exportRowsToExcel } from '../lib/excelClient.ts';
 import { formatBRL, formatNumber, formatPercent } from '../lib/format.ts';
-import type { GlobalFilters } from '../shared/types.ts';
+import type { GlobalFilters, RepresentanteRef } from '../shared/types.ts';
 
 interface RelatoriosViewProps {
   filters: GlobalFilters;
@@ -13,6 +13,8 @@ interface RelatoriosViewProps {
 
 interface AggRow {
   chave: string;
+  codigoCliente?: string;
+  representantes?: RepresentanteRef[];
   qtdCargas: number;
   cargasComChapa: number;
   qtdChapas: number;
@@ -162,16 +164,21 @@ export function RelatoriosView({
       }));
       exportRowsToExcel(rows, `relatorio_${activeReport}`, activeReport);
     } else if (isClienteRank) {
-      const rows = getActiveAggRows().map((r, idx) => ({
-        Posição: idx + 1,
-        Cliente: r.chave,
-        'Qtd. Cargas': r.qtdCargas,
-        'Cargas com Chapa': r.cargasComChapa,
-        'Qtd. Chapas': r.qtdChapas,
-        'Valor dos Pedidos': r.valorCargas,
-        'Custo Total Chapas': r.custoChapas,
-        '% Custo': r.percentual,
-      }));
+      const rows = getActiveAggRows().map((r, idx) => {
+        const reps = r.representantes ?? [];
+        return {
+          Posição: idx + 1,
+          Cliente: r.chave,
+          'Cód. Representante': reps.map((rep) => rep.codigoRep).filter(Boolean).join(', '),
+          'Nome Representante': reps.map((rep) => rep.nomeRep).filter(Boolean).join('; '),
+          'Qtd. Cargas': r.qtdCargas,
+          'Cargas com Chapa': r.cargasComChapa,
+          'Qtd. Chapas': r.qtdChapas,
+          'Valor dos Pedidos': r.valorCargas,
+          'Custo Total Chapas': r.custoChapas,
+          '% Custo': r.percentual,
+        };
+      });
       exportRowsToExcel(rows, `relatorio_${activeReport}`, activeReport);
     } else {
       const rows = getActiveAggRows().map((r) => ({
@@ -291,6 +298,7 @@ export function RelatoriosView({
                   <th className="py-3 px-4 font-semibold">
                     {isClienteRank ? 'Cliente' : 'Agrupamento'}
                   </th>
+                  {isClienteRank && <th className="py-3 px-4 font-semibold">Representante</th>}
                   <th className="py-3 px-4 font-semibold text-right">Qtd. Cargas</th>
                   <th className="py-3 px-4 font-semibold text-right">Cargas c/ Chapa</th>
                   <th className="py-3 px-4 font-semibold text-right">Qtd. Chapas</th>
@@ -306,7 +314,7 @@ export function RelatoriosView({
               <tbody className="divide-y divide-slate-100">
                 {getActiveAggRows().length === 0 ? (
                   <tr>
-                    <td colSpan={isClienteRank ? 8 : 7} className="py-10 text-center text-slate-500">
+                    <td colSpan={isClienteRank ? 9 : 7} className="py-10 text-center text-slate-500">
                       Nenhum registro encontrado para este relatório.
                     </td>
                   </tr>
@@ -319,6 +327,34 @@ export function RelatoriosView({
                         </td>
                       )}
                       <td className="py-2.5 px-4 font-semibold text-[#0B1F3A]">{r.chave}</td>
+                      {isClienteRank && (
+                        <td className="py-2.5 px-4 text-slate-700">
+                          {r.representantes && r.representantes.length > 0 ? (
+                            <div className="flex flex-col gap-0.5">
+                              {r.representantes.map((rep, rIdx) => (
+                                <div
+                                  key={`${rep.codigoRep}-${rep.nomeRep}-${rIdx}`}
+                                  className="leading-snug"
+                                >
+                                  {rep.codigoRep && (
+                                    <span className="font-mono-num font-semibold text-[#082454]">
+                                      {rep.codigoRep}
+                                    </span>
+                                  )}
+                                  {rep.codigoRep && rep.nomeRep && (
+                                    <span className="text-slate-400 mx-1">—</span>
+                                  )}
+                                  {rep.nomeRep && (
+                                    <span className="font-medium text-slate-800">{rep.nomeRep}</span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                      )}
                       <td className="py-2.5 px-4 text-right font-mono-num">{formatNumber(r.qtdCargas)}</td>
                       <td className="py-2.5 px-4 text-right font-mono-num">{formatNumber(r.cargasComChapa)}</td>
                       <td className="py-2.5 px-4 text-right font-mono-num">{formatNumber(r.qtdChapas)}</td>

@@ -162,6 +162,25 @@ export interface ImportPreviewResponse {
   colunasIgnoradas: string[];
 }
 
+export interface RepresentanteRef {
+  codigoRep: string;
+  nomeRep: string;
+}
+
+export interface ClienteRepresentanteItem {
+  codigoCliente: string;
+  codigoRep: string;
+  nomeRep: string;
+}
+
+export interface ClientesRepresentantesMeta {
+  totalClientes: number;
+  totalVinculos: number;
+  totalLinhasLidas?: number;
+  nomeArquivo: string;
+  atualizadoEm: string;
+}
+
 export const EMPTY_FILTERS: GlobalFilters = {
   ano: '',
   mes: '',
