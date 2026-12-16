@@ -310,18 +310,32 @@ export function ChapaModal({
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Cliente da Descarga (opcional)
               </label>
-              <select
-                value={clienteTag}
-                onChange={(e) => setClienteTag(e.target.value)}
-                className="w-full h-9 px-3 text-sm bg-slate-50 border border-slate-300 rounded-md focus:outline-none focus:border-[#1D63DC]"
-              >
-                <option value="">Carga geral / Todos os clientes</option>
-                {clienteOptions.map((cl) => (
-                  <option key={cl} value={cl}>
-                    {cl}
-                  </option>
-                ))}
-              </select>
+              <div className="relative">
+                <input
+                  type="text"
+                  list="modal-chapa-clientes-list"
+                  aria-label="Cliente da Descarga"
+                  value={clienteTag}
+                  onChange={(e) => setClienteTag(e.target.value)}
+                  placeholder="Carga geral / digite cód. ou nome do cliente..."
+                  className={`w-full h-9 pl-3 ${clienteTag ? 'pr-8' : 'pr-3'} text-sm bg-slate-50 border border-slate-300 rounded-md focus:outline-none focus:border-[#1D63DC]`}
+                />
+                {clienteTag && (
+                  <button
+                    type="button"
+                    onClick={() => setClienteTag('')}
+                    aria-label="Limpar cliente"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+                <datalist id="modal-chapa-clientes-list">
+                  {clienteOptions.map((cl) => (
+                    <option key={cl} value={cl} />
+                  ))}
+                </datalist>
+              </div>
             </div>
           )}
 

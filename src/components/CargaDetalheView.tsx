@@ -123,9 +123,16 @@ export function CargaDetalheView({
 
   const filteredPedidos = useMemo(() => {
     const needle = pedidoSearch.trim().toLowerCase();
+    const clienteNeedle = pedidoClienteFilter.trim().toLowerCase();
     return pedidos.filter((p) => {
       const clLabel = formatClienteTag(p.cliente, p.razaoSocial);
-      if (pedidoClienteFilter && clLabel !== pedidoClienteFilter) return false;
+      if (clienteNeedle) {
+        const hitCliente =
+          clLabel.toLowerCase().includes(clienteNeedle) ||
+          (p.cliente ?? '').toLowerCase().includes(clienteNeedle) ||
+          (p.razaoSocial ?? '').toLowerCase().includes(clienteNeedle);
+        if (!hitCliente) return false;
+      }
       if (needle) {
         const hit =
           (p.cliente ?? '').toLowerCase().includes(needle) ||
@@ -603,19 +610,32 @@ export function CargaDetalheView({
             </div>
 
             {clientesNaCarga.length > 0 && (
-              <select
-                aria-label="Filtrar por cliente na carga"
-                value={pedidoClienteFilter}
-                onChange={(e) => setPedidoClienteFilter(e.target.value)}
-                className="h-9 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-md text-slate-800 focus:outline-none focus:border-[#1D63DC] max-w-[300px]"
-              >
-                <option value="">Todos os clientes ({clientesNaCarga.length})</option>
-                {clientesNaCarga.map((cl) => (
-                  <option key={cl} value={cl}>
-                    {cl}
-                  </option>
-                ))}
-              </select>
+              <div className="relative min-w-[220px] max-w-[320px] flex-1">
+                <input
+                  type="text"
+                  list="detalhe-carga-clientes-list"
+                  aria-label="Filtrar por cliente na carga"
+                  value={pedidoClienteFilter}
+                  onChange={(e) => setPedidoClienteFilter(e.target.value)}
+                  placeholder={`Todos os clientes (${clientesNaCarga.length}) — digite ou selecione...`}
+                  className={`w-full h-9 pl-2.5 ${pedidoClienteFilter ? 'pr-7' : 'pr-2.5'} text-xs bg-slate-50 border border-slate-200 rounded-md text-slate-800 focus:outline-none focus:border-[#1D63DC]`}
+                />
+                {pedidoClienteFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setPedidoClienteFilter('')}
+                    aria-label="Limpar cliente"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <datalist id="detalhe-carga-clientes-list">
+                  {clientesNaCarga.map((cl) => (
+                    <option key={cl} value={cl} />
+                  ))}
+                </datalist>
+              </div>
             )}
 
             <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md text-xs">

@@ -48,7 +48,8 @@ type ReportKey =
   | 'percentualSobreCargas'
   | 'cargasSemChapa'
   | 'rankingMaiorPercentual'
-  | 'rankingMotoristas';
+  | 'rankingMotoristas'
+  | 'rankingClientes';
 
 const REPORT_TABS: Array<{ key: ReportKey; label: string }> = [
   { key: 'porMes', label: '1. Custo por Mês' },
@@ -60,6 +61,7 @@ const REPORT_TABS: Array<{ key: ReportKey; label: string }> = [
   { key: 'cargasSemChapa', label: '7. Cargas sem Chapas' },
   { key: 'rankingMaiorPercentual', label: '8. Ranking Maior % Custo' },
   { key: 'rankingMotoristas', label: '9. Ranking Motoristas' },
+  { key: 'rankingClientes', label: '10. Ranking Clientes' },
 ];
 
 export function RelatoriosView({
@@ -77,6 +79,7 @@ export function RelatoriosView({
     cargasSemChapa: CargaRelRow[];
     rankingMaiorPercentual: CargaRelRow[];
     rankingMotoristas: AggRow[];
+    rankingClientes: AggRow[];
   } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -117,6 +120,8 @@ export function RelatoriosView({
     activeReport === 'cargasSemChapa' ||
     activeReport === 'rankingMaiorPercentual';
 
+  const isClienteRank = activeReport === 'rankingClientes';
+
   const getActiveAggRows = (): AggRow[] => {
     if (!data) return [];
     if (activeReport === 'porMes' || activeReport === 'percentualSobreCargas') return data.porMes;
@@ -124,6 +129,7 @@ export function RelatoriosView({
     if (activeReport === 'porPlaca') return data.porPlaca;
     if (activeReport === 'porCidade') return data.porCidade;
     if (activeReport === 'rankingMotoristas') return data.rankingMotoristas;
+    if (activeReport === 'rankingClientes') return data.rankingClientes ?? [];
     return [];
   };
 
@@ -153,6 +159,18 @@ export function RelatoriosView({
         'Custo Chapas': c.custoChapas,
         '% Custo': c.percentual,
         'Valor Após Chapas': c.valorAposChapas,
+      }));
+      exportRowsToExcel(rows, `relatorio_${activeReport}`, activeReport);
+    } else if (isClienteRank) {
+      const rows = getActiveAggRows().map((r, idx) => ({
+        Posição: idx + 1,
+        Cliente: r.chave,
+        'Qtd. Cargas': r.qtdCargas,
+        'Cargas com Chapa': r.cargasComChapa,
+        'Qtd. Chapas': r.qtdChapas,
+        'Valor dos Pedidos': r.valorCargas,
+        'Custo Total Chapas': r.custoChapas,
+        '% Custo': r.percentual,
       }));
       exportRowsToExcel(rows, `relatorio_${activeReport}`, activeReport);
     } else {
@@ -269,25 +287,37 @@ export function RelatoriosView({
             <table className="w-full text-left border-collapse text-xs">
               <thead className="bg-[#0B1F3A] text-white sticky top-0">
                 <tr>
-                  <th className="py-3 px-4 font-semibold">Agrupamento</th>
+                  {isClienteRank && <th className="py-3 px-4 font-semibold w-16">Rank</th>}
+                  <th className="py-3 px-4 font-semibold">
+                    {isClienteRank ? 'Cliente' : 'Agrupamento'}
+                  </th>
                   <th className="py-3 px-4 font-semibold text-right">Qtd. Cargas</th>
                   <th className="py-3 px-4 font-semibold text-right">Cargas c/ Chapa</th>
                   <th className="py-3 px-4 font-semibold text-right">Qtd. Chapas</th>
-                  <th className="py-3 px-4 font-semibold text-right">Valor das Cargas</th>
+                  <th className="py-3 px-4 font-semibold text-right">
+                    {isClienteRank ? 'Valor dos Pedidos' : 'Valor das Cargas'}
+                  </th>
                   <th className="py-3 px-4 font-semibold text-right">Custo dos Chapas</th>
-                  <th className="py-3 px-4 font-semibold text-right">% sobre Cargas</th>
+                  <th className="py-3 px-4 font-semibold text-right">
+                    {isClienteRank ? '% sobre Valor' : '% sobre Cargas'}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {getActiveAggRows().length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-10 text-center text-slate-500">
+                    <td colSpan={isClienteRank ? 8 : 7} className="py-10 text-center text-slate-500">
                       Nenhum registro encontrado para este relatório.
                     </td>
                   </tr>
                 ) : (
-                  getActiveAggRows().map((r) => (
-                    <tr key={r.chave} className="hover:bg-slate-50">
+                  getActiveAggRows().map((r, idx) => (
+                    <tr key={`${r.chave}-${idx}`} className="hover:bg-slate-50">
+                      {isClienteRank && (
+                        <td className="py-2.5 px-4 font-mono-num font-bold text-slate-500">
+                          #{idx + 1}
+                        </td>
+                      )}
                       <td className="py-2.5 px-4 font-semibold text-[#0B1F3A]">{r.chave}</td>
                       <td className="py-2.5 px-4 text-right font-mono-num">{formatNumber(r.qtdCargas)}</td>
                       <td className="py-2.5 px-4 text-right font-mono-num">{formatNumber(r.cargasComChapa)}</td>

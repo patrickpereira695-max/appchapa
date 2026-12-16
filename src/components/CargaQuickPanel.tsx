@@ -136,9 +136,16 @@ export function CargaQuickPanel({
 
   const filteredPedidos = useMemo(() => {
     const needle = pedidoSearch.trim().toLowerCase();
+    const clienteNeedle = pedidoClienteFilter.trim().toLowerCase();
     return pedidos.filter((p) => {
       const clLabel = formatClienteTag(p.cliente, p.razaoSocial);
-      if (pedidoClienteFilter && clLabel !== pedidoClienteFilter) return false;
+      if (clienteNeedle) {
+        const hitCliente =
+          clLabel.toLowerCase().includes(clienteNeedle) ||
+          (p.cliente ?? '').toLowerCase().includes(clienteNeedle) ||
+          (p.razaoSocial ?? '').toLowerCase().includes(clienteNeedle);
+        if (!hitCliente) return false;
+      }
       if (needle) {
         const match =
           (p.cliente ?? '').toLowerCase().includes(needle) ||
@@ -484,19 +491,32 @@ export function CargaQuickPanel({
                 </div>
 
                 {clientesNaCarga.length > 0 && (
-                  <select
-                    aria-label="Filtrar por cliente da carga"
-                    value={pedidoClienteFilter}
-                    onChange={(e) => setPedidoClienteFilter(e.target.value)}
-                    className="w-full h-8 px-2 text-xs bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:border-[#1D63DC]"
-                  >
-                    <option value="">Todos os clientes desta carga ({clientesNaCarga.length})</option>
-                    {clientesNaCarga.map((cl) => (
-                      <option key={cl} value={cl}>
-                        {cl}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      list="panel-carga-clientes-list"
+                      aria-label="Filtrar por cliente da carga"
+                      value={pedidoClienteFilter}
+                      onChange={(e) => setPedidoClienteFilter(e.target.value)}
+                      placeholder={`Todos os clientes desta carga (${clientesNaCarga.length}) — digite ou selecione...`}
+                      className={`w-full h-8 pl-2.5 ${pedidoClienteFilter ? 'pr-7' : 'pr-2.5'} text-xs bg-slate-50 border border-slate-200 rounded-md text-slate-800 focus:outline-none focus:border-[#1D63DC]`}
+                    />
+                    {pedidoClienteFilter && (
+                      <button
+                        type="button"
+                        onClick={() => setPedidoClienteFilter('')}
+                        aria-label="Limpar cliente da carga"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <datalist id="panel-carga-clientes-list">
+                      {clientesNaCarga.map((cl) => (
+                        <option key={cl} value={cl} />
+                      ))}
+                    </datalist>
+                  </div>
                 )}
 
                 <div className="grid grid-cols-3 gap-1 p-0.5 bg-slate-100 rounded text-[11px]">
@@ -667,22 +687,36 @@ export function CargaQuickPanel({
                           Filtrar pedidos ({pedidos.length})
                         </button>
                       </div>
-                      <select
-                        value={selectedClienteTag}
-                        onChange={(e) => setSelectedClienteTag(e.target.value)}
-                        className={`w-full h-8 px-2 text-xs rounded-md border focus:outline-none focus:border-[#1D63DC] ${
-                          selectedClienteTag
-                            ? 'bg-blue-50 border-blue-300 text-[#0B1F3A] font-semibold'
-                            : 'bg-white border-slate-300 text-slate-700'
-                        }`}
-                      >
-                        <option value="">Carga geral / Sem cliente específico</option>
-                        {clientesNaCarga.map((cl) => (
-                          <option key={cl} value={cl}>
-                            {cl}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="relative">
+                        <input
+                          type="text"
+                          list="panel-chapa-clientes-list"
+                          aria-label="Cliente que vai usar o Chapa"
+                          value={selectedClienteTag}
+                          onChange={(e) => setSelectedClienteTag(e.target.value)}
+                          placeholder="Carga geral / digite cód. ou nome do cliente..."
+                          className={`w-full h-8 pl-2.5 ${selectedClienteTag ? 'pr-7' : 'pr-2.5'} text-xs rounded-md border focus:outline-none focus:border-[#1D63DC] ${
+                            selectedClienteTag
+                              ? 'bg-blue-50 border-blue-300 text-[#0B1F3A] font-semibold'
+                              : 'bg-white border-slate-300 text-slate-700'
+                          }`}
+                        />
+                        {selectedClienteTag && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedClienteTag('')}
+                            aria-label="Limpar cliente do chapa"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <datalist id="panel-chapa-clientes-list">
+                          {clientesNaCarga.map((cl) => (
+                            <option key={cl} value={cl} />
+                          ))}
+                        </datalist>
+                      </div>
                     </div>
                   )}
 

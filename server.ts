@@ -234,6 +234,7 @@ interface PedidoIndexItem {
   razaoSocial: string;
   cidade: string;
   nroOrdem: string;
+  total: number;
 }
 
 const CACHE_TTL_MS = 15_000;
@@ -542,6 +543,7 @@ async function fetchPedidosIndex(): Promise<PedidoIndexItem[]> {
       razaoSocial: p.razaoSocial,
       cidade: p.cidade,
       nroOrdem: p.nroOrdem,
+      total: Number(p.total || 0),
     }));
   }
   if (isCacheFresh('pedidoIndex') && serverCache.pedidoIndex) return serverCache.pedidoIndex;
@@ -554,7 +556,7 @@ async function fetchPedidosIndex(): Promise<PedidoIndexItem[]> {
         'id',
         true,
         200000,
-        'carga_id,cliente,razao_social,cidade,nro_ordem',
+        'carga_id,cliente,razao_social,cidade,nro_ordem,total',
       );
       const list: PedidoIndexItem[] = rows.map((r) => ({
         cargaId: Number(r['carga_id'] ?? 0),
@@ -562,6 +564,7 @@ async function fetchPedidosIndex(): Promise<PedidoIndexItem[]> {
         razaoSocial: String(r['razao_social'] ?? ''),
         cidade: String(r['cidade'] ?? ''),
         nroOrdem: String(r['nro_ordem'] ?? ''),
+        total: Number(r['total'] ?? 0),
       }));
       serverCache.pedidoIndex = list;
       serverCacheFetchedAt.pedidoIndex = Date.now();
@@ -3208,13 +3211,15 @@ export function createApiApp(): express.Express {
   // 9. /api/relatorios
   route.get('/relatorios', async (req, res) => {
     const filters = extractFilters(req.query);
-    const [cargasList, lancs, clienteMatchedIds] = await Promise.all([
+    const [cargasList, lancs, clienteMatchedIds, pedidosIndex] = await Promise.all([
       fetchCargas(),
       fetchLancamentos(),
       fetchCargaIdsByCliente(filters.cliente),
+      fetchPedidosIndex(),
     ]);
     const aggMap = buildChapasAggByCarga(lancs);
     const filtered = cargasList.filter((c) => matchesCargaFilters(c, filters, clienteMatchedIds));
+    const filteredCargaIds = new Set(filtered.map((c) => c.id));
 
     const cargasComCustos = filtered.map((c) => {
       const agg = aggMap.get(c.id);
@@ -3298,6 +3303,102 @@ export function createApiApp(): express.Express {
       })
       .sort((a, b) => b.custoChapas - a.custoChapas);
 
+    // Ranking de Clientes (pedidos filtrados + chapas vinculados ao cliente)
+    type ClienteRankBucket = {
+      chave: string;
+      cargaIds: Set<number>;
+      cargasComChapaIds: Set<number>;
+      qtdChapas: number;
+      valorCargas: number;
+      custoChapas: number;
+    };
+    const clienteMap = new Map<string, ClienteRankBucket>();
+    const byFullLabelLower = new Map<string, string>();
+    const byCodLower = new Map<string, string>();
+    const byRazaoLower = new Map<string, string>();
+
+    for (const p of pedidosIndex) {
+      if (!filteredCargaIds.has(p.cargaId)) continue;
+      if (filters.cliente && !matchesClientePedido(p, filters.cliente)) continue;
+      const cod = p.cliente.trim();
+      const razao = p.razaoSocial.trim();
+      const label = formatClienteLabel(cod, razao) || 'NÃO INFORMADO';
+      const key = cod ? cod.toUpperCase() : razao.toUpperCase() || 'NÃO INFORMADO';
+
+      let bucket = clienteMap.get(key);
+      if (!bucket) {
+        bucket = {
+          chave: label,
+          cargaIds: new Set<number>(),
+          cargasComChapaIds: new Set<number>(),
+          qtdChapas: 0,
+          valorCargas: 0,
+          custoChapas: 0,
+        };
+        clienteMap.set(key, bucket);
+      } else if (label.length > bucket.chave.length) {
+        bucket.chave = label;
+      }
+      if (label) byFullLabelLower.set(label.toLowerCase(), key);
+      if (cod) byCodLower.set(cod.toLowerCase(), key);
+      if (razao) byRazaoLower.set(razao.toLowerCase(), key);
+
+      bucket.cargaIds.add(p.cargaId);
+      bucket.valorCargas += Number(p.total || 0);
+    }
+
+    const clienteTagRe = /^\[Cliente:\s*([^\]]+)\]/i;
+    for (const l of lancs) {
+      if (l.excluido || !filteredCargaIds.has(l.cargaId)) continue;
+      const m = (l.observacao || '').trim().match(clienteTagRe);
+      if (!m) continue;
+      const tag = (m[1] ?? '').trim();
+      if (!tag) continue;
+      const tagLower = tag.toLowerCase();
+
+      let matchedKey = byFullLabelLower.get(tagLower);
+      if (!matchedKey) {
+        const dashParts = tag.split(/\s+[—-]\s+/);
+        if (dashParts.length >= 2) {
+          const partCod = dashParts[0]!.trim().toLowerCase();
+          const partRazao = dashParts.slice(1).join(' — ').trim().toLowerCase();
+          matchedKey = byCodLower.get(partCod) ?? byRazaoLower.get(partRazao);
+        }
+      }
+      if (!matchedKey) {
+        matchedKey = byCodLower.get(tagLower) ?? byRazaoLower.get(tagLower);
+      }
+      if (!matchedKey) continue;
+
+      const bucket = clienteMap.get(matchedKey);
+      if (!bucket) continue;
+      bucket.cargasComChapaIds.add(l.cargaId);
+      bucket.qtdChapas += Number(l.quantidade || 0);
+      bucket.custoChapas += Number(l.valorTotal || 0);
+    }
+
+    const rankingClientes = Array.from(clienteMap.values())
+      .map((b) => {
+        const valorCargas = Math.round(b.valorCargas * 100) / 100;
+        const custoChapas = Math.round(b.custoChapas * 100) / 100;
+        return {
+          chave: b.chave,
+          qtdCargas: b.cargaIds.size,
+          cargasComChapa: b.cargasComChapaIds.size,
+          qtdChapas: b.qtdChapas,
+          valorCargas,
+          custoChapas,
+          percentual: valorCargas > 0 ? Math.round((custoChapas / valorCargas) * 10000) / 100 : 0,
+        };
+      })
+      .sort(
+        (a, b) =>
+          b.custoChapas - a.custoChapas ||
+          b.qtdChapas - a.qtdChapas ||
+          b.valorCargas - a.valorCargas,
+      )
+      .slice(0, 500);
+
     res.json({
       porMes,
       porMotorista,
@@ -3310,6 +3411,7 @@ export function createApiApp(): express.Express {
         .sort((a, b) => b.percentual - a.percentual)
         .slice(0, 50),
       rankingMotoristas: [...porMotorista].filter((m) => m.custoChapas > 0).slice(0, 50),
+      rankingClientes,
     });
   });
 
